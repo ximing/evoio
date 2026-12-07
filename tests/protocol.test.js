@@ -124,3 +124,28 @@ test("VIA macro text, chords, hold, delay and escape round-trip", async () => {
   );
   assert.deepEqual(importVia(exportVia(modified, dict), p, dict), modified);
 });
+test("temporary lighting edits send runtime commands only", async () => {
+  const d = new FakeDevice(),
+    log = [],
+    send = d.sendReport.bind(d);
+  d.sendReport = (report, bytes) => {
+    log.push(bytes[0]);
+    return send(report, bytes);
+  };
+  const keyboard = new Keyboard(d);
+  await keyboard.open();
+  const before = await keyboard.lights(3),
+    target = [...before];
+  target[1] = 38;
+  assert.deepEqual(
+    await keyboard.setLights(3, target, before, { save: false }),
+    target,
+  );
+  assert.deepEqual(
+    await keyboard.setLights(3, before, target, { save: false }),
+    before,
+  );
+  assert.ok(log.includes(7));
+  assert.ok(!log.includes(9));
+  await keyboard.close();
+});

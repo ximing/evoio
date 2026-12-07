@@ -1,3 +1,4 @@
+import { LivePreview } from "./live-preview.js";
 import { importVia, exportVia } from "./via-file.js";
 import { Keyboard, filter, validate } from "./device.js";
 import { sample, keyNames, stripNames } from "./effects.js";
@@ -52,6 +53,10 @@ let draft,
   slot = 0,
   edition = "extended",
   paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let follow = null,
+  group = "全部",
+  nextDemo = 0,
+  demoKey = 0;
 let phase = 0,
   prevFrame = 0,
   search = "",
@@ -84,6 +89,14 @@ for (const name of tabs)
   action(
     name,
     () => {
+      if (name === page) return;
+      if (follow) {
+        exclusive(async () => {
+          page = name;
+          notice("已结束键盘跟随");
+        });
+        return;
+      }
       page = name;
       notice("");
       render();
@@ -110,6 +123,7 @@ function strike(i) {
   const k = keys[i];
   hits.push({ x: k.x, y: k.y, when: performance.now() });
   if (hits.length > 12) hits.shift();
+  nextDemo = performance.now() + 1250;
   paint();
 }
 keys.forEach((k, i) => {
@@ -204,11 +218,19 @@ function paint() {
   keys.forEach((k, i) =>
     buttons[i].style.setProperty("--led", led(3, k.x, k.y)),
   );
-  lamps.forEach((e, i) => e.style.setProperty("--led", led(2, i * 5, 0)));
+  lamps.forEach((e, i) => {
+    const color = led(2, i * 5, 0);
+    e.style.setProperty("--led", color);
+    byId("stripScope").children[i].style.setProperty("--led", color);
+  });
 }
 function animate(now) {
   if (now - prevFrame > 65) {
     if (!paused && !document.hidden) {
+      const mode = draft.light[3][1];
+      if (page === "灯光" && mode >= 31 && mode <= 41 && now >= nextDemo) {
+        strike([35, 51, 60, 22][demoKey++ % 4]);
+      }
       phase += Math.min(0.14, (now - prevFrame) / 1000);
       paint();
     }
@@ -225,7 +247,9 @@ window.addEventListener("keydown", (e) => {
   if (
     !["灯光", "键盘测试"].includes(page) ||
     e.target.closest("textarea,input,select") ||
-    (page !== "键盘测试" && e.target.closest("button")) ||
+    (page !== "键盘测试" &&
+      e.target.closest("button") &&
+      ["Enter", "Space"].includes(e.code)) ||
     e.repeat
   )
     return;
@@ -271,6 +295,7 @@ async function exclusive(fn) {
   $("#board").inert = true;
   $("#connect").disabled = true;
   try {
+    await stopFollow();
     await fn();
   } catch (e) {
     notice(e.name === "NotFoundError" ? "未选择键盘" : e.message);
@@ -284,7 +309,35 @@ async function exclusive(fn) {
     render();
   }
 }
+function followStatus(text, error = false) {
+  const el = byId("followStatus");
+  if (el) el.textContent = text;
+  if (error) notice(text);
+}
+async function stopFollow() {
+  const session = follow;
+  if (!session) return;
+  await session.stop();
+  follow = null;
+}
+function startFollow() {
+  if (!device) return;
+  follow = new LivePreview(device, followStatus);
+}
+function syncLight() {
+  if (follow?.active) {
+    followStatus("同步中…");
+    follow.select(zone, draft.light[zone]);
+  }
+}
+window.addEventListener("beforeunload", (e) => {
+  if (follow?.original.size) {
+    e.preventDefault();
+    e.returnValue = "";
+  }
+});
 async function detach() {
+  follow = null;
   const old = device;
   device = null;
   baseline = null;
@@ -308,6 +361,7 @@ $("#connect").onclick = () =>
       baseline = p;
       draft = structuredClone(p);
       device = k;
+      startFollow();
       macroInput = null;
       notice("已从键盘读取配置");
     } catch (e) {
@@ -327,6 +381,7 @@ const snapshot = () => JSON.stringify(draft) !== JSON.stringify(baseline);
 function render() {
   document.body.classList.toggle("online", !!device);
   $("#connect").textContent = device ? "断开连接" : "连接 EVO75";
+  $("#connect").title = "连接后选择灯效会临时同步至实体键盘";
   $("#state").textContent = device
     ? snapshot()
       ? "已连接 · 有待写入的更改"
@@ -336,15 +391,35 @@ function render() {
     b.classList.toggle("active", b.textContent === page),
   );
   $("#pause").textContent = paused ? "播放动画" : "暂停动画";
-  $("#legend").textContent =
-    page === "按键映射"
-      ? "第 " + layer + " 层 · 点击键帽改键"
+  const isLight = page === "灯光";
+  document.body.dataset.page = isLight ? "lights" : "tools";
+  byId("monitorZone").textContent = isLight
+    ? zone === 3
+      ? "按键背光"
+      : "装饰灯"
+    : "键盘工作区";
+  byId("monitorTitle").textContent = isLight
+    ? translated(zone, draft.light[zone][1])
+    : page;
+  byId("stripScope").hidden = !(isLight && zone === 2);
+  byId("stageFoot").textContent = isLight
+    ? zone === 2
+      ? "三个装饰灯位同步演示"
+      : "81 键 · EVO75 ANSI"
+    : "";
+  const reaction =
+    zone === 3 && draft.light[3][1] >= 31 && draft.light[3][1] <= 41;
+  byId("legend").textContent = isLight
+    ? reaction
+      ? "自动演示触发效果，也可点击键帽。实体键盘需实际敲键。"
+      : zone === 2
+        ? "上方灯窗和星标为装饰灯，下方显示放大预览。"
+        : "选择右侧灯效可预览，点击键帽可触发响应类效果。"
+    : page === "按键映射"
+      ? "第 " + layer + " 层 · 点击键帽选择要修改的键"
       : page === "键盘测试"
         ? "按下实体键盘上的按键"
-        : "按键 · " +
-          translated(3, draft.light[3][1]) +
-          "　/　装饰灯 · " +
-          translated(2, draft.light[2][1]);
+        : "";
   board();
   panel.innerHTML = "";
   ({
@@ -357,7 +432,7 @@ function render() {
 }
 function lighting() {
   panel.innerHTML =
-    '<div class="layout"><div><div class="sectionhead"><h2>灯效工作室</h2><div class="seg" id="zones"></div></div><input type="search" id="find" placeholder="搜索灯效名称或编号" aria-label="搜索灯效"><div class="library"></div></div><aside class="controls"><h3 id="effectTitle"></h3><div id="sliders"></div><label>效果名称表 <select id="edition"><option value="extended">EVO75 扩展 VIA</option><option value="tick">Ticktype</option></select></label><div class="footerActions" id="lightActions"></div></aside></div>';
+    '<div class="layout"><div><div class="sectionhead"><h2>效果库</h2><div class="seg" id="zones"></div></div><div class="liveBar"><div id="followTools"></div><small id="followStatus" role="status"></small></div><div class="seg families" id="families"></div><input type="search" id="find" placeholder="搜索灯效名称或编号" aria-label="搜索灯效"><div class="library"></div></div><aside class="controls"><h3 id="effectTitle"></h3><div id="sliders"></div><label>效果名称表 <select id="edition"><option value="extended">EVO75 扩展 VIA</option><option value="tick">Ticktype</option></select></label><div class="footerActions" id="lightActions"></div></aside></div>';
   for (const [id, label] of [
     [3, "按键背光"],
     [2, "装饰灯"],
@@ -367,6 +442,7 @@ function lighting() {
       () => {
         zone = id;
         search = "";
+        group = "全部";
         render();
       },
       $("#zones"),
@@ -383,8 +459,68 @@ function lighting() {
     render();
   };
   const state = draft.light[zone];
+  const live = action(
+    follow ? "结束键盘跟随" : "开启键盘跟随",
+    () => {
+      if (follow) {
+        exclusive(async () => notice("已恢复跟随前的灯光"));
+        return;
+      }
+      startFollow();
+      render();
+      syncLight();
+    },
+    $("#followTools"),
+    follow ? "chosen" : "",
+  );
+  live.disabled = !device;
+  live.setAttribute("aria-pressed", !!follow);
+  byId("followStatus").textContent = follow
+    ? "选择灯效即同步"
+    : device
+      ? "仅预览网页"
+      : "连接后可同步到键盘";
+  for (const name of zone === 3
+    ? ["全部", "静态", "流动", "敲击", "氛围"]
+    : ["全部", "静态", "流动", "氛围"]) {
+    action(
+      name,
+      () => {
+        group = name;
+        render();
+      },
+      $("#families"),
+      name === group ? "chosen" : "",
+    );
+  }
   $("#effectTitle").textContent =
     translated(zone, state[1]) + " · " + String(state[1]).padStart(2, "0");
+  const colors = document.createElement("div");
+  colors.className = "colors";
+  $("#sliders").before(colors);
+  for (const [n, h] of [
+    ["珊瑚", 6],
+    ["琥珀", 29],
+    ["薄荷", 101],
+    ["冰蓝", 138],
+    ["靛蓝", 171],
+    ["紫罗兰", 198],
+    ["玫红", 232],
+  ]) {
+    const b = action(
+      "",
+      () => {
+        state[3] = h;
+        state[4] = 232;
+        render();
+        syncLight();
+      },
+      colors,
+    );
+    b.setAttribute("aria-label", n);
+    b.title = n;
+    b.style.background = "hsl(" + (h * 360) / 255 + " 78% 60%)";
+  }
   for (const [idx, label, max] of [
     [0, "亮度", zone === 2 ? 105 : Math.max(128, state[0])],
     [2, "速度", zone === 2 ? 4 : 255],
@@ -404,16 +540,19 @@ function lighting() {
       state[idx] = +input.value;
       out.value = input.value;
       paint();
+      syncLight();
       if (device) $("#state").textContent = "已连接 · 有待写入的更改";
     };
     wrap.append(out, input);
     $("#sliders").append(wrap);
   }
+  const resumeFollow = !!follow;
   const apply = action(
-    "应用到键盘",
+    "保存到键盘",
     () =>
       exclusive(async () => {
         await applyZone(zone);
+        if (resumeFollow) startFollow();
         notice("灯区已保存并回读");
       }),
     $("#lightActions"),
@@ -446,6 +585,21 @@ function gallery() {
   const el = $(".library");
   el.replaceChildren();
   for (const [raw, id] of names(zone)) {
+    const family =
+      zone === 3
+        ? id <= 4
+          ? "静态"
+          : id >= 31 && id <= 41
+            ? "敲击"
+            : [5, 23, 24, 25, 26, 42, 43, 44].includes(id)
+              ? "氛围"
+              : "流动"
+        : [0, 4, 9, 10].includes(id)
+          ? "静态"
+          : [7, 8].includes(id)
+            ? "氛围"
+            : "流动";
+    if (group !== "全部" && family !== group) continue;
     const name = translated(zone, id);
     if (
       !(name + " " + raw + " " + id)
@@ -456,8 +610,22 @@ function gallery() {
     const e = action(
       "",
       () => {
-        draft.light[zone][1] = id;
+        const oldScroll = el.scrollTop;
+        const values = draft.light[zone];
+        values[1] = id;
+        phase = 0.7;
+        const dark = id === 0 || (zone === 2 && id === 10);
+        if (!dark && values[0] === 0) {
+          values[0] = zone === 3 ? 80 : 45;
+          notice("原亮度为 0，预览亮度已调至 " + values[0]);
+        }
+        if (zone === 3 && id >= 31 && id <= 41) {
+          hits.length = 0;
+          strike(35);
+        }
         render();
+        $(".library").scrollTop = oldScroll;
+        syncLight();
       },
       el,
       "effect" + (id === draft.light[zone][1] ? " chosen" : ""),

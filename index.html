@@ -3,36 +3,49 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="theme-color" content="#e9e8f0" />
-    <title>EVO IO · EVO75 控制台</title>
+    <meta name="theme-color" content="#11151c" />
+    <title>EVO IO · 键盘工作台</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
     <header>
       <a href="./" class="brand" aria-label="EVO IO 首页"
         ><span class="logo">✳</span> EVO<span class="thin">IO</span></a
-      ><span class="divider"></span><span>键盘工作台</span
-      ><button id="connect" class="primary">连接 EVO75</button>
+      >
+      <nav aria-label="配置功能"></nav>
+      <button id="connect" class="primary">连接 EVO75</button>
     </header>
     <main>
-      <div class="title">
-        <div>
-          <small>Evoworks</small>
-          <h1>EVO75</h1>
-        </div>
-        <div class="state"><i></i><span id="state">离线预览</span></div>
-      </div>
-      <section class="stage" aria-label="EVO75 键盘预览">
-        <div class="case"><div id="board"></div></div>
-        <div class="caption">
-          <span id="legend">双灯区预览</span>
+      <section class="stage night" aria-label="EVO75 键盘预览">
+        <div class="title">
           <div>
-            <button id="night" aria-pressed="false">暗室预览</button
-            ><button id="pause">暂停动画</button>
+            <small>Evoworks</small>
+            <h1>EVO75</h1>
+          </div>
+          <div class="state"><i></i><span id="state">离线预览</span></div>
+        </div>
+        <div class="case"><div id="board"></div></div>
+        <div class="monitor">
+          <div>
+            <small id="monitorZone">按键背光</small>
+            <h2 id="monitorTitle">灯效演示</h2>
+          </div>
+          <div id="transport">
+            <button id="night" aria-pressed="true">日光预览</button
+            ><button id="pause">暂停</button>
           </div>
         </div>
+        <p id="legend"></p>
+        <div
+          class="stripScope"
+          id="stripScope"
+          hidden
+          aria-label="装饰灯放大预览"
+        >
+          <span></span><span></span><span></span>
+        </div>
+        <div class="stageFoot" id="stageFoot"></div>
       </section>
-      <nav aria-label="配置功能"></nav>
       <section id="panel"></section>
       <p id="message" role="status" aria-live="polite"></p>
     </main>

@@ -119,7 +119,7 @@ export class Keyboard {
       { deviceRead: true },
     );
   }
-  async setLights(c, target, prev) {
+  async setLights(c, target, prev, { save = true } = {}) {
     for (const i of [1, 0, 2, 3]) {
       if (target[i] === prev[i] && (i !== 3 || target[4] === prev[4])) continue;
       await this.cmd(
@@ -127,7 +127,7 @@ export class Keyboard {
         3,
       );
     }
-    await this.cmd([9, c], 2);
+    if (save) await this.cmd([9, c], 2);
     return this.lights(c);
   }
   async writeMap(index, code) {
