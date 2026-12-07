@@ -3,50 +3,30 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="theme-color" content="#11151c" />
-    <title>EVO IO · 键盘工作台</title>
+    <meta name="theme-color" content="#f3f4f0" />
+    <title>EVO IO · EVO75 控制台</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
-    <header>
-      <a href="./" class="brand" aria-label="EVO IO 首页"
-        ><span class="logo">✳</span> EVO<span class="thin">IO</span></a
-      >
-      <nav aria-label="配置功能"></nav>
-      <button id="connect" class="primary">连接 EVO75</button>
+    <header class="appbar">
+      <a href="./" class="brand" aria-label="EVO IO 首页"><b>evo</b><i>io</i></a>
+      <span class="product-name">键盘控制台</span>
+      <div class="connection"><span id="state">离线预览</span><button id="connect" class="primary">连接 EVO75</button></div>
     </header>
     <main>
-      <section class="stage night" aria-label="EVO75 键盘预览">
-        <div class="title">
-          <div>
-            <small>Evoworks</small>
-            <h1>EVO75</h1>
-          </div>
-          <div class="state"><i></i><span id="state">离线预览</span></div>
+      <section class="stage" aria-label="EVO75 键盘预览" data-finish="sage">
+        <div class="model-info"><span class="maker">Evoworks</span><h1>EVO75</h1>
+          <label class="finish" title="切换预览配色"><i aria-hidden="true"></i><select id="finish" aria-label="键盘预览配色"><option value="sage">Light Sage</option><option value="basalt">Basalt Grey</option></select></label>
         </div>
-        <div class="case"><div id="board"></div></div>
-        <div class="monitor">
-          <div>
-            <small id="monitorZone">按键背光</small>
-            <h2 id="monitorTitle">灯效演示</h2>
-          </div>
-          <div id="transport">
-            <button id="night" aria-pressed="true">日光预览</button
-            ><button id="pause">暂停</button>
-          </div>
-        </div>
+        <div class="view-tools" id="transport"><button id="night" type="button" aria-pressed="false">暗室</button><button id="pause" type="button" aria-pressed="false">暂停</button></div>
+        <div class="product"><div class="case"><div id="board" role="group" aria-label="EVO75 ANSI 键位"></div></div></div>
+        <div class="caption"><span id="monitorZone"></span><b id="monitorTitle"></b></div>
         <p id="legend"></p>
-        <div
-          class="stripScope"
-          id="stripScope"
-          hidden
-          aria-label="装饰灯放大预览"
-        >
-          <span></span><span></span><span></span>
-        </div>
-        <div class="stageFoot" id="stageFoot"></div>
       </section>
-      <section id="panel"></section>
+      <div class="workspace">
+        <nav aria-label="配置功能"></nav>
+        <section id="panel" aria-label="配置面板"></section>
+      </div>
       <p id="message" role="status" aria-live="polite"></p>
     </main>
     <script type="module" src="./app.js"></script>

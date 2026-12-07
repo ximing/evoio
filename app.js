@@ -12,10 +12,10 @@ const $ = (s) => document.querySelector(s),
 const keys = def.layouts.keys,
   rows = [
     "Esc F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 Del",
-    "~ 1 2 3 4 5 6 7 8 9 0 - = Backspace Home",
-    "Tab Q W E R T Y U I O P [ ] ＼ PgUp",
-    "Caps A S D F G H J K L ; ″ Enter PgDn",
-    "Shift Z X C V B N M , . / Shift ↑ ✳",
+    "` 1 2 3 4 5 6 7 8 9 0 - = Backspace Home",
+    "Tab Q W E R T Y U I O P [ ] \\ PgUp",
+    "Caps A S D F G H J K L ; ' Enter PgDn",
+    "Shift Z X C V B N M , . / Shift ↑ 灯效按钮",
     "Ctrl Win Alt Space Alt Fn ← ↓ →",
   ];
 const physical = rows.flatMap((r) => r.split(" "));
@@ -126,10 +126,34 @@ function strike(i) {
   nextDemo = performance.now() + 1250;
   paint();
 }
+// Adjacent switches share a cutout in the case. Keep metal between the F-key groups.
+const wells = [];
+for (const k of keys) {
+  if (k.row === 4 && k.col === 15) continue;
+  const last = wells.at(-1);
+  if (last && last.y === k.y && last.x + last.w === k.x) last.w += k.w;
+  else wells.push({ x: k.x, y: k.y, w: k.w, h: k.h });
+}
+for (const { x, y, w, h } of wells) {
+  const well = document.createElement("i");
+  well.className = "switch-well";
+  well.setAttribute("aria-hidden", "true");
+  well.style.cssText = `left:${x / 16 * 100}%;top:${y / 6.25 * 100}%;width:${w / 16 * 100}%;height:${h / 6.25 * 100}%`;
+  byId("board").append(well);
+}
 keys.forEach((k, i) => {
   const e = action(
     "",
     () => {
+      if (page === "灯光" && physical[i] === "灯效按钮") {
+        zone = 2;
+        search = "";
+        group = "全部";
+        const modes = names(zone).map(([, id]) => id).filter(id => id > 0 && id < 10);
+        const next = (modes.indexOf(draft.light[zone][1]) + 1) % modes.length;
+        selectEffect(modes[next]);
+        return;
+      }
       strike(i);
       selected = i;
       if (page === "按键映射") render();
@@ -147,29 +171,48 @@ keys.forEach((k, i) => {
     "%;height:" +
     (k.h / 6.25) * 100 +
     "%";
-  e.append(document.createElement("span"));
+  const face = document.createElement("span");
+  face.className = "face";
+  e.append(face);
+  if (physical[i] === "灯效按钮") {
+    e.classList.add("light-switch");
+    const ring = document.createElement("i");
+    ring.className = "medallion";
+    ring.setAttribute("aria-hidden", "true");
+    e.append(ring);
+  } else {
+    const bevel = document.createElement("i");
+    bevel.className = "bevel";
+    bevel.setAttribute("aria-hidden", "true");
+    e.append(bevel);
+  }
+  if (i === 0) e.classList.add("escape");
+  if (physical[i] === "Del") e.classList.add("delete");
+  if (k.w > 1 || physical[i].length > 1) e.classList.add("word");
+  if (physical[i] === "Space") e.classList.add("spacebar");
+  if (k.y === 0) e.classList.add("function-key");
   buttons.push(e);
 });
-for (const [x, y, w, h] of [
-  [1.15, 0.35, 0.44, 0.18],
-  [14.35, 0.35, 0.44, 0.18],
-  [15.28, 4.89, 0.44, 0.07],
-]) {
-  const e = document.createElement("i");
-  e.className = "lamp";
-  e.style.cssText =
-    "left:" +
-    (x / 16) * 100 +
-    "%;top:" +
-    (y / 6.25) * 100 +
-    "%;width:" +
-    (w / 16) * 100 +
-    "%;height:" +
-    (h / 6.25) * 100 +
-    "%";
-  byId("board").append(e);
-  lamps.push(e);
+// The two perforated metal inserts occupy the gaps on the function row.
+for (const [x, position] of [[1.375, "left"], [14.625, "right"]]) {
+  const grille = document.createElement("i");
+  grille.className = "grille " + position;
+  grille.style.left = (x / 16) * 100 + "%";
+  grille.setAttribute("aria-hidden", "true");
+  byId("board").append(grille);
+  lamps.push(grille);
 }
+lamps.push($(".medallion"));
+const upperLegends = new Map([
+  ["`", "~"], ...Array.from("1234567890", (n, i) => [n, "!@#$%^&*()"[i]]),
+  ["-", "_"], ["=", "+"], ["[", "{"], ["]", "}"], ["\\", "|"], [";", ":"],
+  ["'", '"'], [",", "<"], [".", ">"], ["/", "?"],
+]);
+const capSymbols = { Tab: "⇥", Shift: "⇧", Enter: "↵", Backspace: "←" };
+const capLabels = { Caps: "Caps Lock", Ctrl: "Control", Win: "Super", Del: "Delete", Space: "" };
+byId("finish").onchange = (event) => {
+  $(".stage").dataset.finish = event.target.value;
+};
 function names(c) {
   return (edition === "extended" ? extended : def).menus[0].content[
     c === 3 ? 1 : 0
@@ -184,45 +227,42 @@ function translated(c, id) {
         : keyNames[id]
     : "固件效果 #" + id;
 }
-function led(c, x, y) {
+function lightSampler(c) {
   const [b, id, speed, h, s] = draft.light[c],
     strip = c === 2;
   let fx = !strip && edition === "tick" && id === 42 ? 45 : id;
   if (!names(c).some((p) => p[1] === id)) fx = 1;
-  const { hue, saturation, level } = sample(
-    fx,
-    x,
-    y,
-    phase * (0.25 + (speed / (strip ? 4 : 255)) * 2.4),
-    hits,
-    (h * 360) / 255,
-    s / 255,
-    strip,
-  );
-  return (
-    "hsl(" +
-    hue +
-    " " +
-    saturation * 100 +
-    "% " +
-    Math.min(1, b / (strip ? 105 : 180)) * level * 57 +
-    "%)"
-  );
+  const time = phase * (0.25 + speed / (strip ? 4 : 255) * 2.4);
+  const brightness = Math.min(1, b / (strip ? 105 : 128));
+  return (x, y) => {
+    const { hue, saturation, level } = sample(
+      fx, x, y, time, hits, h * 360 / 255, s / 255, strip,
+    );
+    return `hsl(${hue} ${saturation * 100}% 60% / ${brightness * level})`;
+  };
 }
 byId("night").onclick = () => {
-  const on = document.querySelector(".stage").classList.toggle("night");
+  const on = $(".stage").classList.toggle("night");
   byId("night").setAttribute("aria-pressed", on);
-  byId("night").textContent = on ? "日光预览" : "暗室预览";
+  byId("night").textContent = on ? "日光" : "暗室";
+  byId("night").title = on ? "切换至日光预览" : "切换至暗室预览";
 };
 function paint() {
-  keys.forEach((k, i) =>
-    buttons[i].style.setProperty("--led", led(3, k.x, k.y)),
-  );
-  lamps.forEach((e, i) => {
-    const color = led(2, i * 5, 0);
-    e.style.setProperty("--led", color);
-    byId("stripScope").children[i].style.setProperty("--led", color);
+  const keyColor = lightSampler(3);
+  const accentColor = lightSampler(2);
+  keys.forEach((k, i) => {
+    if (physical[i] !== "灯效按钮")
+      buttons[i].style.setProperty("--led", keyColor(k.x, k.y));
   });
+  // Both inserts and the button share one firmware channel. Sample along each diffuser.
+  for (let i = 0; i < 2; i++) {
+    const origin = i * 5;
+    const colors = [0, 1, 2, 3].map(offset => accentColor(origin + offset, 0));
+    lamps[i].style.setProperty("--diffuser", `linear-gradient(180deg, ${colors.join(",")})`);
+  }
+  const ring = Array.from({ length: 25 }, (_, n) => accentColor(9 + n * 6 / 25, 0));
+  ring.push(ring[0]);
+  lamps[2].style.setProperty("--diffuser", `conic-gradient(${ring.join(",")})`);
 }
 function animate(now) {
   if (now - prevFrame > 65) {
@@ -239,9 +279,15 @@ function animate(now) {
   requestAnimationFrame(animate);
 }
 requestAnimationFrame(animate);
+function playbackControl() {
+  const b = byId("pause");
+  b.textContent = paused ? "播放" : "暂停";
+  b.title = paused ? "播放预览动画" : "暂停预览动画";
+  b.setAttribute("aria-pressed", paused);
+}
 byId("pause").onclick = () => {
   paused = !paused;
-  byId("pause").textContent = paused ? "播放动画" : "暂停动画";
+  playbackControl();
 };
 window.addEventListener("keydown", (e) => {
   if (
@@ -278,8 +324,15 @@ function board() {
       page === "按键映射"
         ? nameOf(draft.map[layer * 96 + addr(keys[i])])
         : physical[i];
-    b.firstChild.textContent = text;
-    b.title = physical[i] + " · " + text;
+    const mapping = page === "按键映射";
+    const face = b.firstElementChild;
+    face.textContent = mapping ? text : (capLabels[text] ?? text);
+    face.dataset.symbol = mapping ? "" : (capSymbols[text] ?? "");
+    face.dataset.shift = mapping ? "" : (upperLegends.get(text) ?? "");
+    b.classList.toggle("reassigned", mapping && text.length > 5);
+    b.title = physical[i] === "灯效按钮" && page === "灯光"
+      ? "灯效按钮 · 切换装饰灯效果"
+      : mapping ? physical[i] + " · " + text : physical[i];
     b.setAttribute("aria-label", b.title);
     b.classList.toggle("sel", page === "按键映射" && i === selected);
     b.classList.toggle("held", page === "键盘测试" && held.has(i));
@@ -387,39 +440,22 @@ function render() {
       ? "已连接 · 有待写入的更改"
       : "已连接 · 已同步"
     : "离线预览";
-  Array.from($("nav").children).forEach((b) =>
-    b.classList.toggle("active", b.textContent === page),
-  );
-  $("#pause").textContent = paused ? "播放动画" : "暂停动画";
+  for (const b of $("nav").children) {
+    const active = b.textContent === page;
+    b.classList.toggle("active", active);
+    if (active) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  }
+  playbackControl();
   const isLight = page === "灯光";
-  document.body.dataset.page = isLight ? "lights" : "tools";
-  byId("monitorZone").textContent = isLight
-    ? zone === 3
-      ? "按键背光"
-      : "装饰灯"
-    : "键盘工作区";
-  byId("monitorTitle").textContent = isLight
-    ? translated(zone, draft.light[zone][1])
-    : page;
-  byId("stripScope").hidden = !(isLight && zone === 2);
-  byId("stageFoot").textContent = isLight
-    ? zone === 2
-      ? "三个装饰灯位同步演示"
-      : "81 键 · EVO75 ANSI"
-    : "";
-  const reaction =
-    zone === 3 && draft.light[3][1] >= 31 && draft.light[3][1] <= 41;
+  document.body.dataset.page = isLight ? "lights" : page === "按键映射" ? "mapping" : "tools";
+  byId("monitorZone").textContent = isLight ? (zone === 3 ? "按键背光" : "装饰灯") : "";
+  byId("monitorTitle").textContent = isLight ? translated(zone, draft.light[zone][1]) : "";
+  const reactive = zone === 3 && draft.light[3][1] >= 31 && draft.light[3][1] <= 41;
   byId("legend").textContent = isLight
-    ? reaction
-      ? "自动演示触发效果，也可点击键帽。实体键盘需实际敲键。"
-      : zone === 2
-        ? "上方灯窗和星标为装饰灯，下方显示放大预览。"
-        : "选择右侧灯效可预览，点击键帽可触发响应类效果。"
-    : page === "按键映射"
-      ? "第 " + layer + " 层 · 点击键帽选择要修改的键"
-      : page === "键盘测试"
-        ? "按下实体键盘上的按键"
-        : "";
+    ? reactive ? "点击键帽可触发 · 实物请敲键" : zone === 2 ? "点按键盘上的圆环可切换装饰灯" : ""
+    : page === "按键映射" ? `第 ${layer} 层 · 点选键帽改键`
+    : page === "键盘测试" ? "按下实体按键查看高亮" : "";
   board();
   panel.innerHTML = "";
   ({
@@ -431,23 +467,37 @@ function render() {
   })[page]();
 }
 function lighting() {
-  panel.innerHTML =
-    '<div class="layout"><div><div class="sectionhead"><h2>效果库</h2><div class="seg" id="zones"></div></div><div class="liveBar"><div id="followTools"></div><small id="followStatus" role="status"></small></div><div class="seg families" id="families"></div><input type="search" id="find" placeholder="搜索灯效名称或编号" aria-label="搜索灯效"><div class="library"></div></div><aside class="controls"><h3 id="effectTitle"></h3><div id="sliders"></div><label>效果名称表 <select id="edition"><option value="extended">EVO75 扩展 VIA</option><option value="tick">Ticktype</option></select></label><div class="footerActions" id="lightActions"></div></aside></div>';
-  for (const [id, label] of [
-    [3, "按键背光"],
-    [2, "装饰灯"],
-  ])
-    action(
-      label,
-      () => {
-        zone = id;
-        search = "";
-        group = "全部";
-        render();
-      },
-      $("#zones"),
-      zone === id ? "chosen" : "",
-    );
+  panel.innerHTML = `
+    <div class="lighting-layout">
+      <section class="zone-panel">
+        <h2>灯区</h2><div id="zones"></div>
+        <div class="liveBar"><div id="followTools"></div><small id="followStatus" role="status"></small></div>
+      </section>
+      <section class="effect-panel">
+        <div class="sectionhead"><h2>灯效库 <small id="modeCount"></small></h2>
+          <input type="search" id="find" placeholder="搜索灯效" aria-label="搜索灯效名称或编号"></div>
+        <div class="families" id="families"></div><div class="library" aria-label="灯效列表"></div>
+      </section>
+      <aside class="controls light-controls">
+        <div class="sectionhead"><h2>参数</h2><span id="effectTitle"></span></div>
+        <div id="sliders"></div>
+        <details class="catalog"><summary>固件名称表</summary>
+          <select id="edition" aria-label="固件灯效名称表"><option value="extended">EVO75 扩展 VIA</option><option value="tick">Ticktype</option></select>
+        </details>
+        <div class="footerActions" id="lightActions"></div>
+      </aside>
+    </div>`;
+  for (const [id, label] of [[3, "按键背光"], [2, "装饰灯"]]) {
+    const b = action(label, () => {
+      zone = id;
+      search = "";
+      group = "全部";
+      render();
+      byId("zones").querySelector(".chosen").focus({ preventScroll: true });
+    }, byId("zones"), zone === id ? "chosen" : "");
+    b.dataset.zone = id;
+    b.setAttribute("aria-pressed", zone === id);
+  }
   $("#find").value = search;
   $("#find").oninput = (e) => {
     search = e.target.value;
@@ -460,7 +510,7 @@ function lighting() {
   };
   const state = draft.light[zone];
   const live = action(
-    follow ? "结束键盘跟随" : "开启键盘跟随",
+    "实物跟随",
     () => {
       if (follow) {
         exclusive(async () => notice("已恢复跟随前的灯光"));
@@ -479,25 +529,22 @@ function lighting() {
     ? "选择灯效即同步"
     : device
       ? "仅预览网页"
-      : "连接后可同步到键盘";
+      : "连接键盘后可用";
   for (const name of zone === 3
     ? ["全部", "静态", "流动", "敲击", "氛围"]
     : ["全部", "静态", "流动", "氛围"]) {
-    action(
-      name,
-      () => {
-        group = name;
-        render();
-      },
-      $("#families"),
-      name === group ? "chosen" : "",
-    );
+    const b = action(name, () => {
+      group = name;
+      render();
+      byId("families").querySelector(".chosen").focus({ preventScroll: true });
+    }, byId("families"), name === group ? "chosen" : "");
+    b.setAttribute("aria-pressed", name === group);
   }
   $("#effectTitle").textContent =
     translated(zone, state[1]) + " · " + String(state[1]).padStart(2, "0");
   const colors = document.createElement("div");
   colors.className = "colors";
-  $("#sliders").before(colors);
+  $("#sliders").after(colors);
   for (const [n, h] of [
     ["珊瑚", 6],
     ["琥珀", 29],
@@ -560,7 +607,7 @@ function lighting() {
   );
   apply.disabled = !device;
   action(
-    "保存灯光预设",
+    "存为预设",
     () => {
       const name = prompt("预设名称");
       if (!name?.trim()) return;
@@ -581,6 +628,22 @@ function lighting() {
   );
   gallery();
 }
+function selectEffect(id) {
+  const values = draft.light[zone];
+  values[1] = id;
+  phase = 0.7;
+  const dark = id === 0 || (zone === 2 && id === 10);
+  if (!dark && values[0] === 0) {
+    values[0] = zone === 3 ? 80 : 45;
+    notice("原亮度为 0，预览亮度已调至 " + values[0]);
+  }
+  if (zone === 3 && id >= 31 && id <= 41) {
+    hits.length = 0;
+    strike(35);
+  }
+  render();
+  syncLight();
+}
 function gallery() {
   const el = $(".library");
   el.replaceChildren();
@@ -591,7 +654,7 @@ function gallery() {
           ? "静态"
           : id >= 31 && id <= 41
             ? "敲击"
-            : [5, 23, 24, 25, 26, 42, 43, 44].includes(id)
+            : [5, 23, 24, 25, 26, 42, 43, 44].includes(id) && !(edition === "tick" && id === 42)
               ? "氛围"
               : "流动"
         : [0, 4, 9, 10].includes(id)
@@ -611,56 +674,56 @@ function gallery() {
       "",
       () => {
         const oldScroll = el.scrollTop;
-        const values = draft.light[zone];
-        values[1] = id;
-        phase = 0.7;
-        const dark = id === 0 || (zone === 2 && id === 10);
-        if (!dark && values[0] === 0) {
-          values[0] = zone === 3 ? 80 : 45;
-          notice("原亮度为 0，预览亮度已调至 " + values[0]);
-        }
-        if (zone === 3 && id >= 31 && id <= 41) {
-          hits.length = 0;
-          strike(35);
-        }
-        render();
+        selectEffect(id);
         $(".library").scrollTop = oldScroll;
-        syncLight();
+        $(".library .chosen")?.focus({ preventScroll: true });
       },
       el,
       "effect" + (id === draft.light[zone][1] ? " chosen" : ""),
     );
     e.title = raw;
     e.setAttribute("aria-pressed", id === draft.light[zone][1]);
-    const sw = document.createElement("i");
-    sw.className = "swatch";
-    const colors = Array.from({ length: 8 }, (_, i) => {
-      const v = sample(
-        zone === 3 && edition === "tick" && id === 42 ? 45 : id,
-        i * 2,
-        i % 3,
-        1.3,
-        [{ x: 5, y: 1, when: performance.now() - 220 }],
-        220,
-        0.72,
-        zone === 2,
-      );
-      return (
-        "hsl(" +
-        v.hue +
-        " " +
-        v.saturation * 100 +
-        "% " +
-        (15 + 52 * v.level) +
-        "%)"
-      );
-    });
-    sw.style.setProperty(
-      "--swatch",
-      "linear-gradient(100deg," + colors.join(",") + ")",
-    );
-    e.append(sw, document.createTextNode(name + " · " + id));
+    const thumb = document.createElement("canvas");
+    thumb.width = 144;
+    thumb.height = 46;
+    thumb.setAttribute("aria-hidden", "true");
+    const ctx = thumb.getContext("2d");
+    const mode = zone === 3 && edition === "tick" && id === 42 ? 45 : id;
+    const hit = [{ x: 6, y: 2, when: performance.now() - 320 }];
+    const strip = zone === 2;
+    const base = 174;
+    // Use the same spatial sampler as the full keyboard. Each cell is a key gap.
+    if (ctx) {
+      ctx.fillStyle = "#252b2b";
+      ctx.fillRect(0, 0, thumb.width, thumb.height);
+      for (let y = 0; y < (strip ? 1 : 5); y++) {
+        for (let x = 0; x < (strip ? 3 : 15); x++) {
+          const v = sample(mode, strip ? x * 5 : x, y, 1.2, hit, base, 0.78, strip);
+          ctx.fillStyle = `hsl(${v.hue} ${35 + 65 * v.saturation}% ${9 + 66 * v.level}%)`;
+          if (strip) {
+            if (x === 2) {
+              ctx.strokeStyle = ctx.fillStyle;
+              ctx.lineWidth = 3;
+              ctx.beginPath();
+              ctx.arc(108, 23, 9, 0, 2 * Math.PI);
+              ctx.stroke();
+            } else {
+              for (let j = 0; j < 5; j++)
+                for (let k = 0; k < 3; k++)
+                  ctx.fillRect(30 + x * 37 + k * 3, 14 + j * 4, 2, 2);
+            }
+          } else ctx.fillRect(6 + x * 8.7 + (y % 2) * 1.9, 6 + y * 7.2, 6.6, 4.5);
+        }
+      }
+    }
+    const label = document.createElement("span");
+    label.textContent = name;
+    const number = document.createElement("small");
+    number.textContent = String(id).padStart(2, "0");
+    label.append(number);
+    e.append(thumb, label);
   }
+  byId("modeCount").textContent = el.childElementCount;
   if (!el.childElementCount) el.textContent = "没有匹配的灯效";
 }
 async function applyZone(c) {
