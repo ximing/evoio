@@ -1092,10 +1092,13 @@ function tester() {
       notice("已从实物重新读取四层共 384 个位置。");
     }),
     save: () => exclusive(async () => {
-      if ((reference || referenceError) && !confirm("用这次实机读取的 384 个位置替换本浏览器的对照？")) return;
       const actual = await refreshDeviceMap();
-      try { localStorage.setItem(referenceKey, JSON.stringify(makeReference(actual))); }
-      catch { throw Error("浏览器无法保存对照，请检查此站点的存储权限。"); }
+      try {
+        const previous = localStorage.getItem(referenceKey);
+        if (previous !== null && !confirm("用这次实机读取的 384 个位置替换本浏览器的对照？")) return;
+        if (localStorage.getItem(referenceKey) !== previous) { notice("其他标签页刚更新了对照，请核对后再保存。"); return; }
+        localStorage.setItem(referenceKey, JSON.stringify(makeReference(actual)));
+      } catch { throw Error("浏览器无法保存对照，请检查此站点的存储权限。"); }
       notice("已将实机四层键位保存为本浏览器的对照。");
     }),
     clear() {
