@@ -8,7 +8,7 @@
 
 ## 自动部署
 
-每次推送到 `main` 都会触发 GitHub Actions。工作流先运行 `npm test`，全部通过后打包静态页面并部署到 GitHub Pages。也可以在工作流页面点「Run workflow」手动发布。[查看部署记录](https://github.com/ximing/evoio/actions/workflows/pages.yml)
+每次推送到 `main` 都会触发 GitHub Actions。工作流先运行 `npm test`，全部通过后打包静态页面并部署到 GitHub Pages。仓库的 Pages 发布来源为 GitHub Actions，`github-pages` 环境允许 `main` 分支部署。也可以在工作流页面点「Run workflow」手动发布。[查看部署记录](https://github.com/ximing/evoio/actions/workflows/pages.yml)
 
 ## 使用
 
