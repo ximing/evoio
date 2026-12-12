@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildCatalog, capturedValue } from "../keymap-catalog.js";
+import { buildCatalog, capturedValue, fnRoutes, shortcutCode, splitShortcut } from "../keymap-catalog.js";
 
 const codes = JSON.parse(readFileSync(new URL("../keycodes.json", import.meta.url)));
 const { customKeycodes } = JSON.parse(readFileSync(new URL("../ticktype.json", import.meta.url)));
@@ -34,4 +34,33 @@ test("target capture uses the assigned keycode for the given physical code, incl
   assert.equal(capturedValue("F23", physical, dict), codes.KC_F23);
   assert.equal(capturedValue("Fn", physical, dict), undefined);
   assert.equal(capturedValue("Unidentified", physical, dict), undefined);
+});
+
+test("one-key shortcuts round-trip the modifier side and decode the EVO75's existing shortcuts", () => {
+  assert.equal(shortcutCode(8, codes.KC_C), 0x0806);
+  assert.equal(catalog.describe(0x082c).label, "⌘ + Space");
+  assert.equal(catalog.describe(0x0152).label, "Ctrl + ↑");
+  assert.equal(catalog.list("常用", "0x0a21")[0].label, "Shift + ⌘ + 4");
+  for (const mask of [1, 6, 15]) for (const right of [true, false]) {
+    const code = shortcutCode(mask, codes.KC_C, right);
+    assert.deepEqual(splitShortcut(code), { mask, right, key: codes.KC_C });
+    assert.equal(catalog.describe(code).label.includes("右侧"), right);
+  }
+  assert.equal(shortcutCode(0, codes.KC_C), null);
+  assert.equal(shortcutCode(8, codes.KC_LGUI), null);
+  for (const value of [codes.KC_C, 0x1004, 0x0800, 0x4004, 0x7800]) assert.equal(splitShortcut(value), null);
+  assert.ok(catalog.shortcutKeys.some(e => e.value === codes.KC_C));
+  assert.ok(catalog.shortcutKeys.every(e => e.value >= 4 && e.value <= 0xa4));
+});
+
+test("Fn examples follow the physical Fn slot on each layer, including custom routes and Layer-Tap", () => {
+  const map = Array(384).fill(codes.KC_TRNS), fn = 92;
+  map[fn] = codes._QK_MOMENTARY + 2;
+  map[96 + fn] = codes._QK_MOMENTARY + 3;
+  assert.deepEqual(fnRoutes(map, fn, codes), [{ from: 0, to: 2 }, { from: 1, to: 3 }]);
+  map[fn] = codes._QK_LAYER_TAP | (3 << 8) | codes.KC_SPC;
+  map[96 + fn] = codes._QK_TOGGLE_LAYER + 3;
+  assert.deepEqual(fnRoutes(map, fn, codes), [{ from: 0, to: 3 }]);
+  map[fn] = codes._QK_MOMENTARY + 4;
+  assert.deepEqual(fnRoutes(map, fn, codes), []);
 });

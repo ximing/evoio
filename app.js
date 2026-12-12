@@ -1,4 +1,4 @@
-import { buildCatalog, capturedValue, hexCode } from "./keymap-catalog.js";
+import { buildCatalog, capturedValue, fnRoutes, hexCode, shortcutCode } from "./keymap-catalog.js";
 import { mountKeyPicker } from "./key-picker.js";
 import { makeReference, parseReference, reconcileMap, referenceKey } from "./key-check.js";
 import { mountTester } from "./test-panel.js";
@@ -38,7 +38,7 @@ const baseCodes = [
   34, 35, 36, 37, 38, 39, 45, 46, 42, 74, 43, 20, 26, 8, 21, 23, 28, 24, 12, 18,
   19, 47, 48, 49, 75, 57, 4, 22, 7, 9, 10, 11, 13, 14, 15, 51, 52, 40, 78, 225,
   29, 27, 6, 25, 5, 17, 16, 54, 55, 56, 229, 82, 77, 224, 227, 226, 44, 230,
-  0x5221, 80, 81, 79,
+  codes._QK_MOMENTARY + 2, 80, 81, 79,
 ];
 const buttons = [],
   lamps = [],
@@ -46,6 +46,7 @@ const buttons = [],
   held = new Set(),
   hits = [];
 const addr = (k) => k.row * 16 + k.col;
+const fnSlot = addr(keys[browserCodes.indexOf("Fn")]);
 const pageHashes = { "按键映射": "#mapping", "键盘测试": "#test" };
 const pageFromHash = () => Object.keys(pageHashes).find(name => pageHashes[name] === location.hash);
 let draft,
@@ -72,6 +73,7 @@ const notice = (s) => (byId("message").textContent = s);
 const demo = () => {
   const map = Array(384).fill(1);
   keys.forEach((k, i) => (map[addr(k)] = baseCodes[i]));
+  map[96 + fnSlot] = codes._QK_MOMENTARY + 3;
   return {
     format: "evoio/1",
     model: "36b0:30a9",
@@ -127,6 +129,7 @@ const mapEdits = new Map();
 let lastKeyWrite = null;
 let showFunctions = false;
 let mapHelpOpen = false;
+let mapExample = null;
 const sourceNames = {
   CapsLock: "Caps Lock", ShiftLeft: "左 Shift", ShiftRight: "右 Shift",
   AltLeft: "左 Alt", AltRight: "右 Alt", MetaLeft: "左 Win / Cmd", ControlLeft: "左 Ctrl",
@@ -182,6 +185,7 @@ keys.forEach((k, i) => {
       strike(i);
       if (page === "按键映射") {
         selected = i;
+        mapExample = null;
         notice("");
         render();
       } else if (page === "键盘测试") {
@@ -369,7 +373,7 @@ byId("board").addEventListener("keydown", e => {
   if (!candidates.length) return;
   const index = keys.indexOf(candidates[0]);
   if (page === "键盘测试") testState.key = index;
-  else selected = index;
+  else { selected = index; mapExample = null; }
   render();
   buttons[index].focus({ preventScroll: true });
 });
@@ -483,6 +487,18 @@ $("#connect").onclick = () =>
       baseline = p;
       draft = structuredClone(p);
       for (const [ix, value] of carried) stageKey(ix, value);
+      // A browsed example has no draft yet. Resolve its Fn path again against the new device.
+      if (mapExample?.from != null && page === "按键映射" && selected !== null) {
+        const route = fnRoutes(p.map, fnSlot, codes).find(r => r.from === mapExample.from);
+        if (route) {
+          layer = route.to;
+          mapExample.index = mapIndex(selected);
+        } else {
+          layer = mapExample.from;
+          mapExample = null;
+          selected = null;
+        }
+      }
       device = k;
       startFollow();
       macroInput = null;
@@ -816,10 +832,13 @@ async function applyZone(c) {
     throw Error("固件返回了不同的灯光参数，请重新读取配置");
 }
 function mapping() {
+  const routes = fnRoutes(baseline?.map ?? draft.map, fnSlot, codes);
+  const incoming = routes.filter(route => route.to === layer);
+  const entryRoute = routes.find(route => route.from === layer) ?? (incoming.length === 1 ? incoming[0] : null);
   panel.innerHTML = `
     <section class="map-editor" aria-label="改键工作区">
       <div class="map-toolbar">
-        <div><h2>按键映射</h2><p>点上方键帽选位置，选好新功能后再写入。</p></div>
+        <div><h2>按键映射</h2><p>点上方键帽选实体键，再选它要发送的功能。点「写入此键」才会保存到键盘。</p></div>
         <div class="map-view">
           <label>编辑层 <select id="layers" aria-label="编辑层"></select></label>
           <label><input type="checkbox" id="showFunctions"> 显示本层功能</label>
@@ -827,17 +846,28 @@ function mapping() {
         </div>
       </div>
       <div id="mapHelp" class="map-help">
-        <div><h3>改一个键</h3><p>点图上的 Caps Lock，再选「退出」。确认预览后点「写入此键」，这个位置就会发送 Esc。写入只影响所选层的这个位置。</p></div>
-        <div><h3>怎样改 Fn + J？</h3><p>在平时使用的那一层点 Fn，看它启用哪一层。如果是「按住启用第 1 层」，就在编辑层选第 1 层，再点 J。「沿用下层」会向更低的已启用层查找同一位置的功能。</p></div>
-        <div><h3>找一个指定功能</h3><p>可以搜中文、VIA 名称或 16 位键码，例如「静音」、KC_MUTE、0x0029。选择「禁用此键」会让这个位置按下无响应。</p></div>
+        <div><h3>单键与快捷键</h3><p>选「按键或功能」可以换成 Esc、静音或装饰灯开关。选「组合快捷键」，勾选一个或多个修饰键，再选主键，例如 ⌘ + C。</p></div>
+        <div><h3>Fn 与编辑层</h3><p>同一位置在四层各有一个功能。「编辑层」选择要改哪一层。Fn 配成按住换层时，松开就返回。「沿用下层」会继续查找较低的已启用层。</p></div>
+        <div><h3>连续输入多个动作</h3><p>在「宏」页把文字或先后执行的按键保存到 M0–M15 中的一个槽位，再在「按键或功能」里搜索对应的宏并分配给实体键。</p><button type="button" id="openMapMacro">打开宏编辑器</button></div>
       </div>
+      <details class="map-examples" id="mapExamples"><summary>从例子开始</summary>
+        <div class="map-scenarios">
+          <button type="button" id="mapExample"><small>单键替换</small><strong>Caps Lock <i>→</i> Esc</strong><span>点选「退出」预览</span></button>
+          <button type="button" id="mapShortcutExample"><small>一键快捷键</small><strong>Home <i>→</i> ⌘ + C</strong><span>在 Mac 上一键复制</span></button>
+          <button type="button" id="mapFnExample"><small>Fn 第二功能</small><strong>Fn + J <i>→</i> 左方向键</strong><span id="mapFnRoute"></span></button>
+        </div>
+      </details>
       <div id="mapBody"></div>
     </section>`;
   const layers = byId("layers");
-  for (let i = 0; i < 4; i++) layers.add(new Option("第 " + i + " 层", i));
+  for (let i = 0; i < 4; i++) {
+    const origins = routes.filter(route => route.to === i).map(route => route.from);
+    layers.add(new Option("第 " + i + " 层" + (origins.length ? " · 从第 " + origins.join(" / ") + " 层按 Fn" : ""), i));
+  }
   layers.value = String(layer);
   layers.onchange = () => {
     layer = Number(layers.value);
+    mapExample = null;
     notice("");
     render();
     byId("layers").focus({ preventScroll: true });
@@ -851,25 +881,32 @@ function mapping() {
     byId("mapHelp").hidden = !mapHelpOpen;
   }
   help.onclick = () => { mapHelpOpen = !mapHelpOpen; showHelp(); };
+  byId("openMapMacro").onclick = () => openPage("宏");
   showHelp();
-  const body = byId("mapBody");
-  if (selected === null) {
-    body.innerHTML = `<div class="map-start">
-      <div class="map-example-keys" aria-hidden="true"><kbd>Caps Lock</kbd><span>→</span><kbd>Esc</kbd></div>
-      <div><h3>试试让 Caps Lock 发送 Esc</h3><p>可以先看改键预览，写入前随时撤销。</p></div>
-      <button type="button" id="mapExample">试改这个键</button>
-    </div>`;
-    byId("mapExample").onclick = () => {
-      selected = browserCodes.indexOf("CapsLock");
-      stageKey(mapIndex(selected), codeList.get("KC_ESC"));
-      render();
-      byId("keyTitle").focus({ preventScroll: true });
-    };
-    return;
+  byId("mapExamples").open = selected === null;
+  const fnText = byId("mapFnRoute");
+  fnText.textContent = entryRoute
+    ? `${device ? "实机" : "离线预览"} · 从第 ${entryRoute.from} 层按 Fn 进入第 ${entryRoute.to} 层`
+    : "请先选择 Fn 已配置为按住换层的起始层";
+  byId("mapFnExample").disabled = !entryRoute;
+  function openExample(physicalCode, value, query, targetLayer = layer, from = null) {
+    layer = targetLayer;
+    selected = browserCodes.indexOf(physicalCode);
+    mapExample = { index: mapIndex(selected), value, filters: { group: "常用", query }, from };
+    notice("");
+    render();
+    byId("keyTitle").focus();
   }
+  byId("mapExample").onclick = () => openExample("CapsLock", codes.KC_ESC, "退出");
+  byId("mapShortcutExample").onclick = () => openExample("Home", shortcutCode(8, codes.KC_C), "");
+  byId("mapFnExample").onclick = () => {
+    if (entryRoute) openExample("KeyJ", codes.KC_LEFT, "向左", entryRoute.to, entryRoute.from);
+  };
+  const body = byId("mapBody");
+  if (selected === null) return;
   body.innerHTML = `<div class="map-work">
     <section class="map-review" aria-label="改键预览">
-      <p class="map-source-label">选中的实体键</p><h3 id="keyTitle" tabindex="-1"></h3>
+      <p class="map-source-label" id="mapLayerContext"></p><h3 id="keyTitle" tabindex="-1"></h3>
       <dl><div><dt id="originalLabel"></dt><dd id="originalKey"></dd></div>
           <div><dt>改为</dt><dd id="newKey" role="status"></dd></div></dl>
       <div class="map-actions"><button type="button" id="writeKey" class="primary"></button>
@@ -879,20 +916,24 @@ function mapping() {
   </div>`;
   const ix = mapIndex(selected);
   const source = sourceName(selected);
+  const example = mapExample?.index === ix ? mapExample : null;
+  const trigger = incoming.find(route => route.from === example?.from) ?? (incoming.length === 1 ? incoming[0] : null);
+  byId("mapLayerContext").textContent = trigger && addr(keys[selected]) !== fnSlot
+    ? `第 ${layer} 层 · 从第 ${trigger.from} 层按住 Fn，再按 ${source}` : `第 ${layer} 层 · 选中的实体键`;
   const write = byId("writeKey");
   const undo = byId("undoKey");
   byId("inspectKey").onclick = () => { testState.key = selected; openPage("键盘测试"); };
   byId("keyTitle").textContent = source;
   function assignment(code) {
     const entry = catalog.describe(code);
-    return entry.cap === entry.label ? entry.label : entry.label + " · " + entry.cap;
+    return entry.group === "组合快捷键" || entry.cap === entry.label ? entry.label : entry.label + " · " + entry.cap;
   }
   function review() {
     const before = originalAt(ix);
     const value = draft.map[ix];
     const dirty = value !== before;
     const canRestore = lastKeyWrite?.index === ix && lastKeyWrite.to === before;
-    byId("originalLabel").textContent = device ? "键盘当前" : "原功能";
+    byId("originalLabel").textContent = device ? "键盘当前" : "离线原值";
     byId("originalKey").textContent = assignment(before);
     byId("originalKey").title = hexCode(before);
     byId("newKey").textContent = dirty ? assignment(value) : "尚未更改";
@@ -903,19 +944,22 @@ function mapping() {
     undo.hidden = !dirty && !canRestore;
     undo.textContent = dirty ? "撤销预览" : "预览写入前的功能";
     byId("writeHint").textContent = device
-      ? dirty ? "这项更改只在草稿中。" : canRestore ? "已写入并回读。可以预览写入前的功能。" : "选一个新功能即可预览。"
-      : dirty ? "连接后会保留预览，点「写入此键」生效。" : "可以先离线试改。";
+      ? dirty ? `只会写入第 ${layer} 层的 ${source}。` : canRestore ? "已写入并回读。可以预览写入前的功能。" : "选一个新功能即可预览。"
+      : dirty ? `连接后会保留第 ${layer} 层的 ${source} 草稿，核对后再写入。` : "可以先离线试改。";
   }
-  function choose(value) {
+  function choose(value, focusReview = false) {
+    mapExample = null;
     stageKey(ix, value);
     notice("");
     review();
     setPickerValue(value);
     board();
     connectionState();
+    if (focusReview) byId("keyTitle").focus();
   }
   const setPickerValue = mountKeyPicker(byId("mapPicker"), {
-    catalog, filters: mapFilters, currentValue: draft.map[ix], onChoose: choose,
+    catalog, filters: example?.filters ?? mapFilters, currentValue: draft.map[ix], onChoose: choose,
+    exampleValue: example?.value,
     readKey: code => capturedValue(code, physicalCodes, codeList),
   });
   undo.onclick = () => {
@@ -1081,6 +1125,7 @@ function tester() {
       byId("armTest").focus({ preventScroll: true });
     },
     edit(index, targetLayer, value) {
+      mapExample = null;
       selected = index;
       layer = targetLayer;
       if (value !== undefined) stageKey(mapIndex(index), value);

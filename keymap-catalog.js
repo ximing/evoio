@@ -83,6 +83,34 @@ for (let slot = 0; slot < 16; slot++)
   define("层与宏", [["宏 M" + slot, "M" + slot, "运行宏 M" + slot, "macro" + String(slot).padStart(2, "0")]]);
 const normalize = text => text.normalize("NFKC").toLowerCase().trim();
 export const hexCode = value => "0x" + value.toString(16).toUpperCase().padStart(4, "0");
+// QMK's modified keycode stores one basic key, four modifier bits and a shared right-side flag.
+export const shortcutModifiers = [
+  { bit: 1, key: "Ctrl", label: "Ctrl" }, { bit: 2, key: "Shift", label: "Shift" },
+  { bit: 4, key: "Alt", label: "Alt / ⌥" }, { bit: 8, key: "⌘", label: "⌘ / Win" },
+];
+const isMainKey = value => Number.isInteger(value) && value >= 4 && value <= 0xa4;
+export function shortcutCode(mask, key, right = false) {
+  if (!Number.isInteger(mask) || mask < 1 || mask > 15 || !isMainKey(key)) return null;
+  return ((mask | (right ? 16 : 0)) << 8) | key;
+}
+export function splitShortcut(value) {
+  if (!Number.isInteger(value) || value < 0x0100 || value > 0x1fff) return null;
+  const key = value & 255, mask = (value >> 8) & 15, right = (value & 0x1000) !== 0;
+  return shortcutCode(mask, key, right) === value ? { key, mask, right } : null;
+}
+
+// A held physical Fn can enter a momentary layer, including the hold side of LT.
+export function fnRoutes(map, fnSlot, codes) {
+  const routes = [];
+  for (let from = 0; from < 4; from++) {
+    const value = map[from * 96 + fnSlot];
+    const to = value >= codes._QK_LAYER_TAP && value <= codes._QK_LAYER_TAP_MAX
+      ? (value >> 8) & 15 : value - codes._QK_MOMENTARY;
+    if (to > from && to < 4) routes.push({ from, to });
+  }
+  return routes;
+}
+
 function unknown(value) {
   const id = hexCode(value);
   return { id, value, cap: id, label: "自定义键码", group: "全部" };
@@ -103,8 +131,19 @@ export function buildCatalog(codeList, customKeycodes) {
     if (!byValue.has(value)) byValue.set(value, entry);
   }
   const entries = [...byName.values()];
+  const shortcutKeys = [...byValue.values()].filter(entry => isMainKey(entry.value));
+  function describe(value) {
+    if (byValue.has(value)) return byValue.get(value);
+    const chord = splitShortcut(value);
+    const main = chord && byValue.get(chord.key);
+    if (!main) return unknown(value);
+    const parts = shortcutModifiers.filter(mod => chord.mask & mod.bit).map(mod => mod.key);
+    parts.push(main.cap);
+    return { value, id: hexCode(value), cap: parts.join("+"),
+      label: (chord.right ? "右侧修饰键 " : "") + parts.join(" + "), group: "组合快捷键" };
+  }
   return {
-    describe(value) { return byValue.get(value) ?? unknown(value); },
+    describe, shortcutKeys,
     list(group, query) {
       const needle = normalize(query);
       if (!needle) {
@@ -113,7 +152,7 @@ export function buildCatalog(codeList, customKeycodes) {
       }
       if (/^0x[\da-f]{1,4}$/.test(needle)) {
         const value = Number(needle);
-        return [byValue.get(value) ?? unknown(value)];
+        return [describe(value)];
       }
       const parts = needle.split(/\s+/);
       const matches = entries.filter(e => parts.every(part => e.searchText.includes(part)));
