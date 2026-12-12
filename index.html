@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="theme-color" content="#f3f4f0" />
     <title>EVO IO · EVO75 控制台</title>
-    <link rel="stylesheet" href="./style.css?v=e055686" />
+    <link rel="stylesheet" href="./style.css?v=keycheck-1" />
   </head>
   <body>
     <header class="appbar">
@@ -29,6 +29,10 @@
       </div>
       <p id="message" role="status" aria-live="polite"></p>
     </main>
-    <script type="module" src="./app.js?v=e055686"></script>
+    <script type="importmap">{"imports":{
+      "./device.js":"./device.js?v=keycheck-1",
+      "./keymap-catalog.js":"./keymap-catalog.js?v=keycheck-1"
+    }}</script>
+    <script type="module" src="./app.js?v=keycheck-1"></script>
   </body>
 </html>

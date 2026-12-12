@@ -6,6 +6,10 @@ export const filter = {
   usage: 0x61,
 };
 const word = (hi, lo) => hi * 256 + lo;
+function keyAddress(index) {
+  if (!Number.isInteger(index) || index < 0 || index >= 384) throw Error("键位超出 EVO75 的四层矩阵。");
+  return [Math.floor(index / 96), Math.floor(index % 96 / 16), index % 16];
+}
 export function validate(p, { deviceRead = false } = {}) {
   const ints = (a, n, max) =>
     Array.isArray(a) &&
@@ -103,17 +107,18 @@ export class Keyboard {
     }
     return values; // brightness, mode, speed, hue, saturation
   }
+  async readMap() {
+    const bytes = await this.readBytes(18, 768);
+    return Array.from({ length: 384 }, (_, i) => word(bytes[i * 2], bytes[i * 2 + 1]));
+  }
   async read() {
     const light = { 2: await this.lights(2), 3: await this.lights(3) };
-    const bytes = await this.readBytes(18, 768);
     return validate(
       {
         format: "evoio/1",
         model: "36b0:30a9",
         light,
-        map: Array.from({ length: 384 }, (_, i) =>
-          word(bytes[i * 2], bytes[i * 2 + 1]),
-        ),
+        map: await this.readMap(),
         macros: await this.readBytes(14, 338),
       },
       { deviceRead: true },
@@ -130,15 +135,21 @@ export class Keyboard {
     if (save) await this.cmd([9, c], 2);
     return this.lights(c);
   }
-  async writeMap(index, code) {
-    const addr = [
-      Math.floor(index / 96),
-      Math.floor((index % 96) / 16),
-      index % 16,
-    ];
+  async readKey(index) {
+    const r = await this.cmd([4, ...keyAddress(index)]);
+    return word(r[4], r[5]);
+  }
+  async writeMap(index, code, expected) {
+    const addr = keyAddress(index);
+    if (!Number.isInteger(code) || code < 0 || code > 65535) throw Error("键码必须为 16 位整数。");
+    if (expected !== undefined) {
+      const actual = await this.readKey(index);
+      if (actual === code) return false;
+      if (actual !== expected) throw Error("键盘上的这个位置已改变，请到「键盘测试」重新读取键位后再确认。");
+    }
     await this.cmd([5, ...addr, code >> 8, code & 255], 4);
-    const r = await this.cmd([4, ...addr]);
-    if (word(r[4], r[5]) !== code) throw Error("按键回读不一致");
+    if (await this.readKey(index) !== code) throw Error("按键回读不一致");
+    return true;
   }
   async writeMacros(bytes) {
     const send = (i, chunk) =>

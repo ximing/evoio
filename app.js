@@ -1,5 +1,7 @@
 import { buildCatalog, capturedValue, hexCode } from "./keymap-catalog.js";
 import { mountKeyPicker } from "./key-picker.js";
+import { makeReference, parseReference, reconcileMap, referenceKey } from "./key-check.js";
+import { mountTester } from "./test-panel.js";
 import { LivePreview } from "./live-preview.js";
 import { importVia, exportVia } from "./via-file.js";
 import { Keyboard, filter, validate } from "./device.js";
@@ -44,11 +46,13 @@ const buttons = [],
   held = new Set(),
   hits = [];
 const addr = (k) => k.row * 16 + k.col;
+const pageHashes = { "按键映射": "#mapping", "键盘测试": "#test" };
+const pageFromHash = () => Object.keys(pageHashes).find(name => pageHashes[name] === location.hash);
 let draft,
   device = null,
   baseline = null,
   busy = false,
-  page = location.hash === "#mapping" ? "按键映射" : "灯光",
+  page = pageFromHash() ?? "灯光",
   zone = 3,
   layer = 0,
   selected = null,
@@ -101,8 +105,7 @@ function openPage(name) {
 }
 for (const name of tabs) action(name, () => openPage(name), $("nav"));
 window.addEventListener("hashchange", () => {
-  if (location.hash === "#mapping") openPage("按键映射");
-  else if (page === "按键映射") openPage("灯光");
+  if (pageFromHash() || pageHashes[page]) openPage(pageFromHash() ?? "灯光");
 });
 const codeList = new Map(
   Object.entries(codes).filter(([k]) => !k.startsWith("_")),
@@ -129,6 +132,9 @@ const sourceNames = {
   AltLeft: "左 Alt", AltRight: "右 Alt", MetaLeft: "左 Win / Cmd", ControlLeft: "左 Ctrl",
 };
 const sourceName = i => sourceNames[browserCodes[i]] ?? physical[i];
+const testLayout = keys.map((key, i) => ({ name: sourceName(i), slot: addr(key) }));
+const testState = { key: browserCodes.indexOf("KeyA"), results: new Map(), comparisonOpen: false };
+let unmountTester = null;
 const mapIndex = i => layer * 96 + addr(keys[i]);
 const originalAt = ix => baseline?.map[ix] ?? mapEdits.get(ix) ?? draft.map[ix];
 function stageKey(ix, value) {
@@ -177,6 +183,9 @@ keys.forEach((k, i) => {
       if (page === "按键映射") {
         selected = i;
         notice("");
+        render();
+      } else if (page === "键盘测试") {
+        testState.key = i;
         render();
       }
     },
@@ -325,7 +334,7 @@ window.addEventListener("keydown", (e) => {
   if (i < 0) return;
   strike(i);
   if (page === "键盘测试") {
-    e.preventDefault();
+    if (!e.metaKey && !e.ctrlKey && !e.altKey && !["Tab","Enter","Space"].includes(e.code)) e.preventDefault();
     tested.add(i);
     held.add(i);
     board();
@@ -341,7 +350,7 @@ window.addEventListener("blur", () => {
   board();
 });
 byId("board").addEventListener("keydown", e => {
-  if (page !== "按键映射" || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+  if (!["按键映射", "键盘测试"].includes(page) || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
   if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
   const from = buttons.indexOf(e.target);
   if (from < 0) return;
@@ -358,12 +367,16 @@ byId("board").addEventListener("keydown", e => {
     Math.abs(center(a) - center(k)) - Math.abs(center(b) - center(k))
   );
   if (!candidates.length) return;
-  selected = keys.indexOf(candidates[0]);
+  const index = keys.indexOf(candidates[0]);
+  if (page === "键盘测试") testState.key = index;
+  else selected = index;
   render();
-  buttons[selected].focus({ preventScroll: true });
+  buttons[index].focus({ preventScroll: true });
 });
 function board() {
   const mapping = page === "按键映射";
+  const inspecting = page === "键盘测试";
+  const activeKey = inspecting ? testState.key : selected;
   byId("board").classList.toggle("show-functions", mapping && showFunctions);
   buttons.forEach((b, i) => {
     const ix = mapIndex(i);
@@ -381,10 +394,10 @@ function board() {
       ? sourceName(i) + " · " + fn.label + (dirty ? "（待写入）" : "")
       : physical[i] === "灯效按钮" && page === "灯光" ? "灯效按钮 · 切换装饰灯效果" : physical[i];
     b.setAttribute("aria-label", b.title);
-    if (mapping) b.setAttribute("aria-pressed", selected === i);
+    if (mapping || inspecting) b.setAttribute("aria-pressed", activeKey === i);
     else b.removeAttribute("aria-pressed");
-    b.tabIndex = !mapping || i === (selected ?? 0) ? 0 : -1;
-    b.classList.toggle("sel", mapping && i === selected);
+    b.tabIndex = !(mapping || inspecting) || i === (activeKey ?? 0) ? 0 : -1;
+    b.classList.toggle("sel", (mapping || inspecting) && i === activeKey);
     b.classList.toggle("held", page === "键盘测试" && held.has(i));
     b.classList.toggle("tested", page === "键盘测试" && tested.has(i));
   });
@@ -393,6 +406,7 @@ function board() {
 async function exclusive(fn) {
   if (busy) return;
   busy = true;
+  unmountTester?.();
   $("#panel").inert = true;
   $("nav").inert = true;
   $("#board").inert = true;
@@ -441,6 +455,7 @@ window.addEventListener("beforeunload", (e) => {
 });
 async function detach() {
   lastKeyWrite = null;
+  unmountTester?.();
   follow = null;
   const old = device;
   device = null;
@@ -494,14 +509,15 @@ function connectionState() {
     : "离线预览";
 }
 function render() {
+  unmountTester?.();
+  unmountTester = null;
   document.body.classList.toggle("online", !!device);
   $("#connect").textContent = device ? "断开连接" : "连接 EVO75";
   $("#connect").title = device ? "断开 EVO75 的 USB 配置连接" : "连接并读取 EVO75 的当前配置";
   connectionState();
-  if (page === "按键映射" && location.hash !== "#mapping")
-    history.replaceState(null, "", "#mapping");
-  else if (page !== "按键映射" && location.hash === "#mapping")
-    history.replaceState(null, "", location.pathname + location.search);
+  const hash = pageHashes[page] ?? "";
+  if (location.hash !== hash && (hash || pageFromHash()))
+    history.replaceState(null, "", location.pathname + location.search + hash);
   for (const b of $("nav").children) {
     const active = b.textContent === page;
     b.classList.toggle("active", active);
@@ -510,14 +526,14 @@ function render() {
   }
   playbackControl();
   const isLight = page === "灯光";
-  document.body.dataset.page = isLight ? "lights" : page === "按键映射" ? "mapping" : "tools";
+  document.body.dataset.page = isLight ? "lights" : page === "按键映射" ? "mapping" : page === "键盘测试" ? "test" : "tools";
   byId("monitorZone").textContent = isLight ? (zone === 3 ? "按键背光" : "装饰灯") : "";
   byId("monitorTitle").textContent = isLight ? translated(zone, draft.light[zone][1]) : "";
   const reactive = zone === 3 && draft.light[3][1] >= 31 && draft.light[3][1] <= 41;
   byId("legend").textContent = isLight
     ? reactive ? "点击键帽可触发 · 实物请敲键" : zone === 2 ? "点按键盘上的圆环可切换装饰灯" : ""
     : page === "按键映射" ? `第 ${layer} 层 · ${selected === null ? "点选要改的键帽" : "已选 " + sourceName(selected)}`
-    : page === "键盘测试" ? "按下实体按键查看高亮" : "";
+    : page === "键盘测试" ? "选中位置 · " + sourceName(testState.key) : "";
   board();
   panel.innerHTML = "";
   ({
@@ -857,7 +873,7 @@ function mapping() {
       <dl><div><dt id="originalLabel"></dt><dd id="originalKey"></dd></div>
           <div><dt>改为</dt><dd id="newKey" role="status"></dd></div></dl>
       <div class="map-actions"><button type="button" id="writeKey" class="primary"></button>
-        <button type="button" id="undoKey"></button></div><p id="writeHint" class="map-inline-note"></p>
+        <button type="button" id="undoKey"></button><button type="button" id="inspectKey">测试这个键</button></div><p id="writeHint" class="map-inline-note"></p>
     </section>
     <section id="mapPicker" class="map-picker" aria-label="选择新功能"></section>
   </div>`;
@@ -865,6 +881,7 @@ function mapping() {
   const source = sourceName(selected);
   const write = byId("writeKey");
   const undo = byId("undoKey");
+  byId("inspectKey").onclick = () => { testState.key = selected; openPage("键盘测试"); };
   byId("keyTitle").textContent = source;
   function assignment(code) {
     const entry = catalog.describe(code);
@@ -913,12 +930,12 @@ function mapping() {
     const value = draft.map[ix], before = profile.map[ix];
     if (value === before) return;
     exclusive(async () => {
-      await target.writeMap(ix, value);
+      const changed = await target.writeMap(ix, value, before);
       if (device !== target || baseline !== profile) return;
       profile.map[ix] = value;
       mapEdits.delete(ix);
-      lastKeyWrite = { index: ix, from: before, to: value };
-      notice(`已写入第 ${layer} 层的 ${source}，回读已确认`);
+      lastKeyWrite = changed ? { index: ix, from: before, to: value } : null;
+      notice(`第 ${layer} 层的 ${source} ${changed ? "已写入并回读" : "实机已是所选功能"}`);
     });
   };
   review();
@@ -1037,20 +1054,58 @@ function macros() {
     "primary",
   ).disabled = !device;
 }
+async function refreshDeviceMap() {
+  const target = device, profile = baseline;
+  if (!target || !profile) throw Error("请先连接 EVO75。");
+  const actual = await target.readMap();
+  if (device !== target || baseline !== profile) throw Error("设备连接已改变，请重新读取。");
+  reconcileMap(profile.map, actual, draft.map, mapEdits);
+  profile.map = actual;
+  if (lastKeyWrite && actual[lastKeyWrite.index] !== lastKeyWrite.to) lastKeyWrite = null;
+  return actual;
+}
 function tester() {
-  panel.innerHTML =
-    '<div class="wide"><div class="sectionhead"><h2>键盘测试</h2><span id="count"></span></div><p class="hint">按下实体按键，键盘图上会留下标记。浏览器收到的键位受系统快捷键、当前映射和输入法影响。</p><div class="tools" id="testActions"></div></div>';
-  $("#count").textContent = tested.size + " / " + keys.length;
-  action(
-    "清除测试记录",
-    () => {
+  let reference = null, referenceError = "";
+  try {
+    const stored = localStorage.getItem(referenceKey);
+    if (stored !== null) reference = parseReference(stored);
+  } catch {
+    referenceError = "本浏览器中的对照不可读，可以重新保存实机键位。";
+  }
+  unmountTester = mountTester(panel, {
+    layout: testLayout, state: testState, count: tested.size, actual: device ? baseline.map : null,
+    reference, referenceError, describe: catalog.describe,
+    select(index) {
+      testState.key = index;
+      render();
+      byId("armTest").focus({ preventScroll: true });
+    },
+    edit(index, targetLayer, value) {
+      selected = index;
+      layer = targetLayer;
+      if (value !== undefined) stageKey(mapIndex(index), value);
+      openPage("按键映射");
+    },
+    connect: () => byId("connect").click(),
+    refresh: () => exclusive(async () => {
+      await refreshDeviceMap();
+      notice("已从实物重新读取四层共 384 个位置。");
+    }),
+    save: () => exclusive(async () => {
+      if ((reference || referenceError) && !confirm("用这次实机读取的 384 个位置替换本浏览器的对照？")) return;
+      const actual = await refreshDeviceMap();
+      try { localStorage.setItem(referenceKey, JSON.stringify(makeReference(actual))); }
+      catch { throw Error("浏览器无法保存对照，请检查此站点的存储权限。"); }
+      notice("已将实机四层键位保存为本浏览器的对照。");
+    }),
+    clear() {
       tested.clear();
       held.clear();
+      testState.results.clear();
       render();
-      document.activeElement.blur();
+      byId("clearTest").focus({ preventScroll: true });
     },
-    $("#testActions"),
-  );
+  });
 }
 function readPresets() {
   return JSON.parse(localStorage.getItem("evoio.presets") || "[]");
@@ -1146,7 +1201,7 @@ function profiles() {
         for (const c of lights) await applyZone(c);
         for (const [i, v] of draft.map.entries())
           if (v !== baseline.map[i]) {
-            await device.writeMap(i, v);
+            await device.writeMap(i, v, baseline.map[i]);
             baseline.map[i] = v;
             mapEdits.delete(i);
             if (lastKeyWrite?.index === i) lastKeyWrite = null;

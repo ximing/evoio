@@ -48,6 +48,16 @@ define("媒体", [
   ["KC_CALC", "Calc", "计算器"], ["KC_MAIL", "Mail", "邮件"], ["KC_EJCT", "Eject", "推出媒体"],
 ]);
 define("EVO75", [
+  ["BL_ON", "BL on", "打开背光"], ["BL_OFF", "BL off", "关闭背光"],
+  ["BL_DEC", "BL −", "降低背光亮度"], ["BL_INC", "BL +", "提高背光亮度"],
+  ["BL_TOGG", "BL", "切换背光开关"], ["BL_STEP", "BL ›", "切换背光亮度档位"],
+  ["BL_BRTG", "BL ∿", "切换背光呼吸"],
+  ["RGB_TOG", "RGB", "切换 RGB 开关"], ["RGB_MOD", "RGB ›", "下一个 RGB 灯效"],
+  ["RGB_RMOD", "RGB ‹", "上一个 RGB 灯效"], ["RGB_HUI", "Hue +", "增加 RGB 色相"],
+  ["RGB_HUD", "Hue −", "减少 RGB 色相"], ["RGB_SAI", "Sat +", "提高 RGB 饱和度"],
+  ["RGB_SAD", "Sat −", "降低 RGB 饱和度"], ["RGB_VAI", "RGB +", "提高 RGB 亮度"],
+  ["RGB_VAD", "RGB −", "降低 RGB 亮度"], ["RGB_SPI", "Spd +", "加快 RGB 灯效"],
+  ["RGB_SPD", "Spd −", "放慢 RGB 灯效"],
   ["2.4G", "2.4G", "切换到 2.4G 模式"], ["USB", "USB", "切换到有线模式"],
   ["BLE1", "BT 1", "蓝牙通道 1"], ["BLE2", "BT 2", "蓝牙通道 2"], ["BLE3", "BT 3", "蓝牙通道 3"],
   ["BAT", "Batt", "查看电量", "电池"], ["WLO", "Win", "Win 键锁定"], ["SIX_N", "NKRO", "切换六键 / 全键无冲"],
@@ -86,7 +96,8 @@ export function buildCatalog(codeList, customKeycodes) {
     const cap = id.replace(/^KC_/, "");
     const display = labels.get(id) ?? { cap, label: id, group: custom ? "EVO75" : "全部", aliases: "" };
     const entry = { ...display, id, value };
-    const lightAliases = id.startsWith("LG_") ? "装饰灯 灯光 灯效" : id === "RTOG" ? "背光 灯光 灯效" : "";
+    const lightAliases = id.startsWith("LG_") ? "装饰灯 灯光 灯效" :
+      id === "RTOG" || /^(BL_|RGB_)/.test(id) ? "背光 灯光 灯效" : "";
     entry.searchText = normalize([id, hexCode(value), display.cap, display.label, display.aliases, lightAliases, custom?.shortName, custom?.title].join(" "));
     byName.set(id, entry);
     if (!byValue.has(value)) byValue.set(value, entry);

@@ -149,3 +149,25 @@ test("temporary lighting edits send runtime commands only", async () => {
   assert.ok(!log.includes(9));
   await keyboard.close();
 });
+
+test("map comparison reads only keymap bytes and conditional writes check the same slot before and after", async () => {
+  const d = new FakeDevice(), k = new Keyboard(d), commands = [];
+  const send = d.sendReport.bind(d);
+  d.sendReport = (id, bytes) => { commands.push([...bytes.slice(0, 6)]); return send(id, bytes); };
+  await k.open();
+  commands.length = 0;
+  const map = await k.readMap();
+  assert.equal(map.length, 384);
+  assert.ok(commands.length > 0 && commands.every(([op]) => op === 18));
+  commands.length = 0;
+  d.map.set([0x78,0x00], 2 * 67);
+  await assert.rejects(k.writeMap(67, 0x1b, 0x7801), /已改变/);
+  assert.deepEqual(commands.map(c => c[0]), [4]);
+  commands.length = 0;
+  assert.equal(await k.writeMap(67, 0x1b, 0x7800), true);
+  assert.deepEqual(commands.map(c => c.slice(0,4)), [[4,0,4,3],[5,0,4,3],[4,0,4,3]]);
+  commands.length = 0;
+  assert.equal(await k.writeMap(67, 0x1b, 0x7800), false);
+  assert.deepEqual(commands.map(c => c[0]), [4]);
+  await k.close();
+});
