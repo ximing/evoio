@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="theme-color" content="#f3f4f0" />
     <title>EVO IO · EVO75 控制台</title>
-    <link rel="stylesheet" href="./style.css?v=map-actions-1" />
+    <link rel="stylesheet" href="./style.css?v=handbook-1" />
   </head>
   <body>
     <header class="appbar">
@@ -24,16 +24,30 @@
         <p id="legend"></p>
       </section>
       <div class="workspace">
-        <nav aria-label="配置功能"></nav>
+        <div class="workspace-tools"><nav aria-label="配置功能"></nav>
+          <a id="openManual" class="manual-link" href="./manual.html" aria-haspopup="dialog" aria-controls="manual">使用手册</a></div>
         <section id="panel" aria-label="配置面板"></section>
       </div>
       <p id="message" role="status" aria-live="polite"></p>
     </main>
+    <dialog id="manual" aria-labelledby="manualTitle">
+      <header class="manual-header"><h2 id="manualTitle">EVO75 使用手册</h2>
+        <form method="dialog"><button type="submit" aria-label="关闭使用手册">关闭</button></form></header>
+      <div class="manual-layout">
+        <aside class="manual-sidebar"><span class="toc-label">目录</span>
+          <div id="manualToc" role="navigation" aria-label="手册目录"></div>
+          <label class="manual-chapter-select">章节 <select id="manualSelect"></select></label></aside>
+        <div class="manual-scroll" id="manualScroll">
+          <div id="manualNotice" role="status"></div><div id="manualArticle" class="manual-article"></div>
+        </div>
+      </div>
+    </dialog>
     <script type="importmap">{"imports":{
       "./device.js":"./device.js?v=keycheck-1",
-      "./keymap-catalog.js":"./keymap-catalog.js?v=map-actions-1",
-      "./key-picker.js":"./key-picker.js?v=map-actions-1"
+      "./keymap-catalog.js":"./keymap-catalog.js?v=handbook-1",
+      "./key-picker.js":"./key-picker.js?v=handbook-1",
+      "./manual.js":"./manual.js?v=handbook-2"
     }}</script>
-    <script type="module" src="./app.js?v=map-actions-1"></script>
+    <script type="module" src="./app.js?v=handbook-1"></script>
   </body>
 </html>

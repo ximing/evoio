@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildCatalog, capturedValue, fnRoutes, shortcutCode, splitShortcut } from "../keymap-catalog.js";
+import { buildCatalog, capturedValue, fnRoutes, holdActions, shortcutCode, splitShortcut, tapHoldCode, splitTapHold } from "../keymap-catalog.js";
 
 const codes = JSON.parse(readFileSync(new URL("../keycodes.json", import.meta.url)));
 const { customKeycodes } = JSON.parse(readFileSync(new URL("../ticktype.json", import.meta.url)));
@@ -63,4 +63,22 @@ test("Fn examples follow the physical Fn slot on each layer, including custom ro
   assert.deepEqual(fnRoutes(map, fn, codes), [{ from: 0, to: 3 }]);
   map[fn] = codes._QK_MOMENTARY + 4;
   assert.deepEqual(fnRoutes(map, fn, codes), []);
+});
+
+test("tap/hold encodes the chosen tap and hold, and preserves other 16-bit keycodes", () => {
+  assert.equal(tapHoldCode(0x21, codes.KC_ESC), 0x2129);
+  assert.equal(tapHoldCode(0x42, codes.KC_SPC), 0x422c);
+  assert.deepEqual(splitTapHold(0x3f06), { prefix: 0x3f, key: codes.KC_C });
+  assert.equal(catalog.describe(0x2129).label, "轻点 Esc，长按左 Ctrl");
+  assert.equal(catalog.list("常用", "0x422c")[0].label, "轻点 Space，长按进入第 2 层");
+  for (const action of holdActions) {
+    const value = tapHoldCode(action.prefix, codes.KC_A);
+    assert.deepEqual(splitTapHold(value), { prefix: action.prefix, key: codes.KC_A });
+    assert.equal(splitShortcut(value), null);
+  }
+  for (const value of [0x0806, 0x2004, 0x3004, 0x4404, 0x21300, -1, 0x2100, 0x78ff])
+    assert.equal(splitTapHold(value), null);
+  assert.equal(tapHoldCode(0x44, codes.KC_A), null);
+  assert.equal(tapHoldCode(0x21, 0x0806), null);
+  assert.equal(catalog.describe(0x4404).cap, "0x4404");
 });

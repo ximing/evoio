@@ -99,6 +99,26 @@ export function splitShortcut(value) {
   return shortcutCode(mask, key, right) === value ? { key, mask, right } : null;
 }
 
+// In VIA v12 a Mod-Tap or Layer-Tap pairs its hold action in the high byte with a basic tap key.
+export const holdActions = [];
+for (const [side, flag] of [["左", 0], ["右", 16]]) {
+  for (const mask of [1, 2, 4, 8, 3, 5, 9, 6, 10, 12, 7, 11, 13, 14, 15]) {
+    const keys = shortcutModifiers.filter(mod => mask & mod.bit).map(mod => mod.key);
+    holdActions.push({ prefix: 0x20 | flag | mask, group: side + "侧修饰键", label: side + " " + keys.join(" + ") });
+  }
+}
+for (let layer = 0; layer < 4; layer++)
+  holdActions.push({ prefix: 0x40 + layer, group: "临时层", label: "进入第 " + layer + " 层" });
+const holdByPrefix = new Map(holdActions.map(action => [action.prefix, action]));
+export function tapHoldCode(prefix, key) {
+  return holdByPrefix.has(prefix) && isMainKey(key) ? (prefix << 8) | key : null;
+}
+export function splitTapHold(value) {
+  if (!Number.isInteger(value) || value < 0 || value > 0xffff) return null;
+  const prefix = value >> 8, key = value & 255;
+  return tapHoldCode(prefix, key) === value ? { prefix, key } : null;
+}
+
 // A held physical Fn can enter a momentary layer, including the hold side of LT.
 export function fnRoutes(map, fnSlot, codes) {
   const routes = [];
@@ -134,6 +154,11 @@ export function buildCatalog(codeList, customKeycodes) {
   const shortcutKeys = [...byValue.values()].filter(entry => isMainKey(entry.value));
   function describe(value) {
     if (byValue.has(value)) return byValue.get(value);
+    const dual = splitTapHold(value);
+    if (dual && byValue.has(dual.key)) {
+      const tap = byValue.get(dual.key).cap, hold = holdByPrefix.get(dual.prefix).label;
+      return { value, id: hexCode(value), cap: tap + "/" + hold, label: "轻点 " + tap + "，长按" + hold, group: "轻点 / 长按" };
+    }
     const chord = splitShortcut(value);
     const main = chord && byValue.get(chord.key);
     if (!main) return unknown(value);

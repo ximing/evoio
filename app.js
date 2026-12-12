@@ -1,4 +1,5 @@
-import { buildCatalog, capturedValue, fnRoutes, hexCode, shortcutCode } from "./keymap-catalog.js";
+import { buildCatalog, capturedValue, fnRoutes, hexCode } from "./keymap-catalog.js";
+import { mountManual } from "./manual.js";
 import { mountKeyPicker } from "./key-picker.js";
 import { makeReference, parseReference, reconcileMap, referenceKey } from "./key-check.js";
 import { mountTester } from "./test-panel.js";
@@ -47,6 +48,7 @@ const buttons = [],
   hits = [];
 const addr = (k) => k.row * 16 + k.col;
 const fnSlot = addr(keys[browserCodes.indexOf("Fn")]);
+const dSlot = addr(keys[browserCodes.indexOf("KeyD")]);
 const pageHashes = { "按键映射": "#mapping", "键盘测试": "#test" };
 const pageFromHash = () => Object.keys(pageHashes).find(name => pageHashes[name] === location.hash);
 let draft,
@@ -56,7 +58,7 @@ let draft,
   page = pageFromHash() ?? "灯光",
   zone = 3,
   layer = 0,
-  selected = null,
+  selected = 0,
   slot = 0,
   edition = "extended",
   paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -72,7 +74,14 @@ let phase = 0,
 const notice = (s) => (byId("message").textContent = s);
 const demo = () => {
   const map = Array(384).fill(1);
-  keys.forEach((k, i) => (map[addr(k)] = baseCodes[i]));
+  keys.forEach((k, i) => {
+    map[addr(k)] = baseCodes[i];
+    map[96 + addr(k)] = baseCodes[i];
+  });
+  for (const fnLayer of [2, 3]) {
+    map[96 * fnLayer + dSlot] = codeList.get("BAT");
+    map[96 * fnLayer + fnSlot] = codes.KC_NO;
+  }
   map[96 + fnSlot] = codes._QK_MOMENTARY + 3;
   return {
     format: "evoio/1",
@@ -82,7 +91,6 @@ const demo = () => {
     macros: Array(338).fill(0),
   };
 };
-draft = demo();
 const tabs = ["灯光", "按键映射", "宏", "键盘测试", "配置文件"];
 function action(label, fn, parent, cls = "") {
   const el = document.createElement("button");
@@ -121,6 +129,7 @@ for (let i = 0; i < 4; i++)
     codeList.set(name + "(" + i + ")", base + i);
 for (let i = 0; i < 16; i++) codeList.set("宏 M" + i, codes._QK_MACRO + i);
 def.customKeycodes.forEach((k, i) => codeList.set(k.name, codes._QK_KB + i));
+draft = demo();
 const catalog = buildCatalog(codeList, def.customKeycodes);
 const physicalCodes = new Map(browserCodes.map((code, i) => [code, baseCodes[i]]));
 const mapFilters = { group: "常用", query: "" };
@@ -128,8 +137,6 @@ const mapFilters = { group: "常用", query: "" };
 const mapEdits = new Map();
 let lastKeyWrite = null;
 let showFunctions = false;
-let mapHelpOpen = false;
-let mapExample = null;
 const sourceNames = {
   CapsLock: "Caps Lock", ShiftLeft: "左 Shift", ShiftRight: "右 Shift",
   AltLeft: "左 Alt", AltRight: "右 Alt", MetaLeft: "左 Win / Cmd", ControlLeft: "左 Ctrl",
@@ -185,7 +192,6 @@ keys.forEach((k, i) => {
       strike(i);
       if (page === "按键映射") {
         selected = i;
-        mapExample = null;
         notice("");
         render();
       } else if (page === "键盘测试") {
@@ -326,8 +332,8 @@ byId("pause").onclick = () => {
 };
 window.addEventListener("keydown", (e) => {
   if (
-    !["灯光", "键盘测试"].includes(page) ||
-    e.target.closest("textarea,input,select") ||
+    !["灯光", "键盘测试"].includes(page) || byId("manual").open || !(e.target instanceof Element) ||
+    e.target.closest("#openManual,textarea,input,select") ||
     (page !== "键盘测试" &&
       e.target.closest("button") &&
       ["Enter", "Space"].includes(e.code)) ||
@@ -373,7 +379,7 @@ byId("board").addEventListener("keydown", e => {
   if (!candidates.length) return;
   const index = keys.indexOf(candidates[0]);
   if (page === "键盘测试") testState.key = index;
-  else { selected = index; mapExample = null; }
+  else selected = index;
   render();
   buttons[index].focus({ preventScroll: true });
 });
@@ -487,18 +493,6 @@ $("#connect").onclick = () =>
       baseline = p;
       draft = structuredClone(p);
       for (const [ix, value] of carried) stageKey(ix, value);
-      // A browsed example has no draft yet. Resolve its Fn path again against the new device.
-      if (mapExample?.from != null && page === "按键映射" && selected !== null) {
-        const route = fnRoutes(p.map, fnSlot, codes).find(r => r.from === mapExample.from);
-        if (route) {
-          layer = route.to;
-          mapExample.index = mapIndex(selected);
-        } else {
-          layer = mapExample.from;
-          mapExample = null;
-          selected = null;
-        }
-      }
       device = k;
       startFollow();
       macroInput = null;
@@ -525,6 +519,7 @@ function connectionState() {
     : "离线预览";
 }
 function render() {
+  refreshManual();
   unmountTester?.();
   unmountTester = null;
   document.body.classList.toggle("online", !!device);
@@ -548,7 +543,7 @@ function render() {
   const reactive = zone === 3 && draft.light[3][1] >= 31 && draft.light[3][1] <= 41;
   byId("legend").textContent = isLight
     ? reactive ? "点击键帽可触发 · 实物请敲键" : zone === 2 ? "点按键盘上的圆环可切换装饰灯" : ""
-    : page === "按键映射" ? `第 ${layer} 层 · ${selected === null ? "点选要改的键帽" : "已选 " + sourceName(selected)}`
+    : page === "按键映射" ? `第 ${layer} 层 · 已选 ${sourceName(selected)}`
     : page === "键盘测试" ? "选中位置 · " + sourceName(testState.key) : "";
   board();
   panel.innerHTML = "";
@@ -834,101 +829,101 @@ async function applyZone(c) {
 function mapping() {
   const routes = fnRoutes(baseline?.map ?? draft.map, fnSlot, codes);
   const incoming = routes.filter(route => route.to === layer);
-  const entryRoute = routes.find(route => route.from === layer) ?? (incoming.length === 1 ? incoming[0] : null);
+  const outgoing = routes.find(route => route.from === layer);
+  const trigger = incoming.length === 1 ? incoming[0] : null;
   panel.innerHTML = `
-    <section class="map-editor" aria-label="改键工作区">
+    <section class="map-editor" aria-label="自由改键">
       <div class="map-toolbar">
-        <div><h2>按键映射</h2><p>点上方键帽选实体键，再选它要发送的功能。点「写入此键」才会保存到键盘。</p></div>
+        <div class="map-target"><h2>自由改键</h2><label>实体键 <select id="mapPosition"></select></label></div>
         <div class="map-view">
-          <label>编辑层 <select id="layers" aria-label="编辑层"></select></label>
           <label><input type="checkbox" id="showFunctions"> 显示本层功能</label>
-          <button type="button" id="mapHelpToggle" aria-controls="mapHelp">改键说明</button>
         </div>
       </div>
-      <div id="mapHelp" class="map-help">
-        <div><h3>单键与快捷键</h3><p>选「按键或功能」可以换成 Esc、静音或装饰灯开关。选「组合快捷键」，勾选一个或多个修饰键，再选主键，例如 ⌘ + C。</p></div>
-        <div><h3>Fn 与编辑层</h3><p>同一位置在四层各有一个功能。「编辑层」选择要改哪一层。Fn 配成按住换层时，松开就返回。「沿用下层」会继续查找较低的已启用层。</p></div>
-        <div><h3>连续输入多个动作</h3><p>在「宏」页把文字或先后执行的按键保存到 M0–M15 中的一个槽位，再在「按键或功能」里搜索对应的宏并分配给实体键。</p><button type="button" id="openMapMacro">打开宏编辑器</button></div>
-      </div>
-      <details class="map-examples" id="mapExamples"><summary>从例子开始</summary>
-        <div class="map-scenarios">
-          <button type="button" id="mapExample"><small>单键替换</small><strong>Caps Lock <i>→</i> Esc</strong><span>点选「退出」预览</span></button>
-          <button type="button" id="mapShortcutExample"><small>一键快捷键</small><strong>Home <i>→</i> ⌘ + C</strong><span>在 Mac 上一键复制</span></button>
-          <button type="button" id="mapFnExample"><small>Fn 第二功能</small><strong>Fn + J <i>→</i> 左方向键</strong><span id="mapFnRoute"></span></button>
-        </div>
-      </details>
-      <div id="mapBody"></div>
-    </section>`;
-  const layers = byId("layers");
-  for (let i = 0; i < 4; i++) {
-    const origins = routes.filter(route => route.to === i).map(route => route.from);
-    layers.add(new Option("第 " + i + " 层" + (origins.length ? " · 从第 " + origins.join(" / ") + " 层按 Fn" : ""), i));
-  }
-  layers.value = String(layer);
-  layers.onchange = () => {
-    layer = Number(layers.value);
-    mapExample = null;
-    notice("");
-    render();
-    byId("layers").focus({ preventScroll: true });
-  };
-  const toggle = byId("showFunctions");
-  toggle.checked = showFunctions;
-  toggle.onchange = () => { showFunctions = toggle.checked; board(); };
-  const help = byId("mapHelpToggle");
-  function showHelp() {
-    help.setAttribute("aria-expanded", mapHelpOpen);
-    byId("mapHelp").hidden = !mapHelpOpen;
-  }
-  help.onclick = () => { mapHelpOpen = !mapHelpOpen; showHelp(); };
-  byId("openMapMacro").onclick = () => openPage("宏");
-  showHelp();
-  byId("mapExamples").open = selected === null;
-  const fnText = byId("mapFnRoute");
-  fnText.textContent = entryRoute
-    ? `${device ? "实机" : "离线预览"} · 从第 ${entryRoute.from} 层按 Fn 进入第 ${entryRoute.to} 层`
-    : "请先选择 Fn 已配置为按住换层的起始层";
-  byId("mapFnExample").disabled = !entryRoute;
-  function openExample(physicalCode, value, query, targetLayer = layer, from = null) {
-    layer = targetLayer;
-    selected = browserCodes.indexOf(physicalCode);
-    mapExample = { index: mapIndex(selected), value, filters: { group: "常用", query }, from };
-    notice("");
-    render();
-    byId("keyTitle").focus();
-  }
-  byId("mapExample").onclick = () => openExample("CapsLock", codes.KC_ESC, "退出");
-  byId("mapShortcutExample").onclick = () => openExample("Home", shortcutCode(8, codes.KC_C), "");
-  byId("mapFnExample").onclick = () => {
-    if (entryRoute) openExample("KeyJ", codes.KC_LEFT, "向左", entryRoute.to, entryRoute.from);
-  };
-  const body = byId("mapBody");
-  if (selected === null) return;
-  body.innerHTML = `<div class="map-work">
+      <fieldset id="layers" class="map-layers"><legend>编辑层</legend><div id="layerChoices"></div></fieldset>
+      <div class="map-work">
     <section class="map-review" aria-label="改键预览">
       <p class="map-source-label" id="mapLayerContext"></p><h3 id="keyTitle" tabindex="-1"></h3>
       <dl><div><dt id="originalLabel"></dt><dd id="originalKey"></dd></div>
           <div><dt>改为</dt><dd id="newKey" role="status"></dd></div></dl>
+      <button type="button" id="mapFnJump" hidden></button>
       <div class="map-actions"><button type="button" id="writeKey" class="primary"></button>
         <button type="button" id="undoKey"></button><button type="button" id="inspectKey">测试这个键</button></div><p id="writeHint" class="map-inline-note"></p>
     </section>
     <section id="mapPicker" class="map-picker" aria-label="选择新功能"></section>
-  </div>`;
+      </div>
+    </section>`;
+  const position = byId("mapPosition");
+  const rowNames = ["功能键行", "数字行", "QWERTY 行", "ASDF 行", "ZXCV 行", "底行与方向键"];
+  let index = 0;
+  rows.forEach((row, rowIndex) => {
+    const group = document.createElement("optgroup");
+    group.label = rowNames[rowIndex];
+    for (const _ of row.split(" ")) {
+      group.append(new Option(sourceName(index), String(index)));
+      index++;
+    }
+    position.append(group);
+  });
+  position.value = String(selected);
+  position.onchange = () => {
+    selected = Number(position.value);
+    notice("");
+    render();
+    byId("mapPosition").focus({ preventScroll: true });
+  };
+  const toggle = byId("showFunctions");
+  toggle.checked = showFunctions;
+  toggle.onchange = () => { showFunctions = toggle.checked; board(); };
+  function selectLayer(next) {
+    layer = next;
+    notice("");
+    render();
+    byId("layerChoices").querySelector("input:checked").focus({ preventScroll: true });
+  }
+  for (let n = 0; n < 4; n++) {
+    const label = document.createElement("label");
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "map-layer";
+    radio.value = String(n);
+    radio.checked = n === layer;
+    radio.onchange = () => selectLayer(n);
+    const name = document.createElement("strong");
+    name.textContent = "第 " + n + " 层";
+    label.append(radio, name, document.createElement("small"));
+    byId("layerChoices").append(label);
+  }
+  function updateLayers() {
+    for (const label of byId("layerChoices").children) {
+      const n = Number(label.querySelector("input").value);
+      const pos = n * 96 + addr(keys[selected]);
+      const value = draft.map[pos];
+      const text = catalog.describe(value).label + (value !== originalAt(pos) ? " · 草稿" : "");
+      label.querySelector("small").textContent = text;
+      label.title = text + " · " + hexCode(value);
+    }
+  }
   const ix = mapIndex(selected);
   const source = sourceName(selected);
-  const example = mapExample?.index === ix ? mapExample : null;
-  const trigger = incoming.find(route => route.from === example?.from) ?? (incoming.length === 1 ? incoming[0] : null);
   byId("mapLayerContext").textContent = trigger && addr(keys[selected]) !== fnSlot
     ? `第 ${layer} 层 · 从第 ${trigger.from} 层按住 Fn，再按 ${source}` : `第 ${layer} 层 · 选中的实体键`;
+  const jump = byId("mapFnJump");
+  if (outgoing || trigger) {
+    const next = outgoing ? outgoing.to : trigger.from;
+    jump.hidden = false;
+    jump.textContent = outgoing ? `编辑 Fn 层 · 第 ${next} 层` : `返回第 ${next} 层`;
+    jump.onclick = () => selectLayer(next);
+  }
   const write = byId("writeKey");
   const undo = byId("undoKey");
   byId("inspectKey").onclick = () => { testState.key = selected; openPage("键盘测试"); };
   byId("keyTitle").textContent = source;
   function assignment(code) {
     const entry = catalog.describe(code);
-    return entry.group === "组合快捷键" || entry.cap === entry.label ? entry.label : entry.label + " · " + entry.cap;
+    return ["组合快捷键", "轻点 / 长按"].includes(entry.group) || entry.cap === entry.label ? entry.label : entry.label + " · " + entry.cap;
   }
   function review() {
+    updateLayers();
     const before = originalAt(ix);
     const value = draft.map[ix];
     const dirty = value !== before;
@@ -948,7 +943,6 @@ function mapping() {
       : dirty ? `连接后会保留第 ${layer} 层的 ${source} 草稿，核对后再写入。` : "可以先离线试改。";
   }
   function choose(value, focusReview = false) {
-    mapExample = null;
     stageKey(ix, value);
     notice("");
     review();
@@ -958,8 +952,7 @@ function mapping() {
     if (focusReview) byId("keyTitle").focus();
   }
   const setPickerValue = mountKeyPicker(byId("mapPicker"), {
-    catalog, filters: example?.filters ?? mapFilters, currentValue: draft.map[ix], onChoose: choose,
-    exampleValue: example?.value,
+    catalog, filters: mapFilters, currentValue: draft.map[ix], onChoose: choose,
     readKey: code => capturedValue(code, physicalCodes, codeList),
   });
   undo.onclick = () => {
@@ -1125,7 +1118,6 @@ function tester() {
       byId("armTest").focus({ preventScroll: true });
     },
     edit(index, targetLayer, value) {
-      mapExample = null;
       selected = index;
       layer = targetLayer;
       if (value !== undefined) stageKey(mapIndex(index), value);
@@ -1288,4 +1280,18 @@ function profiles() {
       $("#presets"),
     );
 }
+const refreshManual = mountManual(byId("manual"), byId("openManual"), () => {
+  if (!device || !baseline) return null;
+  const routes = fnRoutes(baseline.map, fnSlot, codes);
+  function display(value) {
+    const entry = catalog.describe(value);
+    return entry.label === "自定义键码" ? entry.label + " " + entry.cap : entry.label;
+  }
+  return Array.from({ length: 4 }, (_, n) => {
+    const offset = n * 96;
+    return { fn: display(baseline.map[offset + fnSlot]), d: display(baseline.map[offset + dSlot]),
+      to: routes.find(route => route.from === n)?.to,
+      from: routes.filter(route => route.to === n).map(route => route.from) };
+  });
+});
 render();
